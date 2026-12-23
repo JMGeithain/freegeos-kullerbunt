@@ -5,11 +5,11 @@
 Jedes Bild wird aus Kreisen, Linien und Vielecken gezeichnet, und zwar in
 drei Groessen: 1fach, 1,5fach und 2fach. Das Spiel nimmt die Groesse, die zum
 Fenster passt. Jede Groesse gibt es zweimal:
-  RGB-Satz  8 Bit, GEOS-Farbpalette, weiche Kanten und Licht von links oben
-  16er-Satz 4 Bit, die 16 Standardfarben (fuer VGA)
+  RGB-Satz  GEOS-Farbpalette, 256 Farben, weiche Kanten und Licht von links oben
+  16er-Satz die 16 Standardfarben (fuer VGA)
 
-Format in GEOS: struct Bitmap (Breite, Hoehe, BMC_PACKBITS, BMT_MASK | Format),
-danach je Zeile Maske und Bildpunkte, zusammen mit PackBits gepackt.
+Format: Lauflaengen mit einem Byte je Punkt, siehe row_code. So kann das
+Programm die Bilder selbst und sehr schnell zusammensetzen.
 
 Die Figuren stammen aus tools/make_art.py von Kullerbunt fuer GeoWorks 1.
 Aufruf: python3 tools/make_sprites.py      (braucht numpy und pillow)
@@ -271,45 +271,50 @@ def sprites():
     for i,ch in enumerate(WORD): S['LOGO%d'%i] = letter(ch,LCOL[i%5])
     return S
 
-# ------------------------------------------------------------ GEOS-Bitmaps
-# 8 Bit: Indizes 16..31 Grautoene, 40..255 der Farbwuerfel 6 x 6 x 6
+# ------------------------------------------------------------ Lauflaengen
+# 8 Bit: Indizes 16..31 Grautoene, 40..255 der Farbwuerfel 6 x 6 x 6.
+# Reines Weiss ist 31; Nummer 255 bleibt frei (im Programm "durchsichtig").
 PAL8 = np.array([(17*i,)*3 for i in range(16)]+[(51*r,51*g,51*b) for r in range(6) for g in range(6) for b in range(6)],float)
 PAL8_NR = np.array(list(range(16,32))+list(range(40,256)))
 def to8(rgb):
     w = np.array((.30,.59,.11))**.5
     d = (((rgb[:,:,None,:]-PAL8[None,None])*w)**2).sum(3); return PAL8_NR[d.argmin(2)]
 
-def packbits(row):
-    out, i, n = [], 0, len(row)
-    while i < n:
+def row_code(r):
+    """eine Zeile: 1..63 = so viele Punkte frei, 64..127 = n-63 mal die
+    folgende Farbe, 128..255 = n-127 einzelne Farben folgen, 0 = Ende"""
+    r = [int(v) for v in r]; out, i, n = [], 0, len(r)
+    while n and r[n-1] < 0: n -= 1
+    def run(i):
         j = i
-        while j+1 < n and row[j+1] == row[i] and j-i < 127: j += 1
-        if j-i >= 2: out += [(257-(j-i+1)) & 255, row[i]]; i = j+1; continue
-        k = i
-        while k < n and k-i < 128 and not (k+2 < n and row[k] == row[k+1] == row[k+2]): k += 1
-        out += [k-i-1]+row[i:k]; i = k
-    return out
+        while j < n and r[j] == r[i]: j += 1
+        return j-i
+    while i < n:
+        k = run(i)
+        if r[i] < 0: k = min(k,63); out.append(k); i += k; continue
+        if k >= 3: k = min(k,64); out += [63+k, r[i]]; i += k; continue
+        j = i
+        while j < n and j-i < 128 and r[j] >= 0 and run(j) < 3: j += 1
+        out += [127+j-i]+r[i:j]; i = j
+    return out+[0]
 
-def bitmap(pix, bits):
-    """pix: Farbnummern, -1 = durchsichtig -> Bytes eines GEOS-Bitmaps"""
-    h, w = pix.shape; out = [w&255,w>>8,h&255,h>>8,1,0x10|(2 if bits == 8 else 1)]
-    for r in pix:
-        m = [int(''.join('1' if v >= 0 else '0' for v in r[x:x+8]).ljust(8,'0'),2) for x in range(0,w,8)]
-        v = [max(int(p),0) for p in r]
-        if bits == 4: v += [0]*(w&1); v = [v[i]<<4|v[i+1] for i in range(0,len(v),2)]
-        out += packbits(m+v)
-    return out
+def packed(pix):
+    """pix: Farbnummern, -1 = durchsichtig -> Tabelle der Zeilenanfaenge
+    (je 2 Byte, ab Chunkanfang), dann die Zeilen"""
+    assert pix.max() < 255; h = pix.shape[0]; tab, dat = [], []
+    for r in pix: o = 2*h+len(dat); tab += [o&255,o>>8]; dat += row_code(r)
+    return tab+dat
 
 HEAD = """/***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
  *  DATEI:     ksprite.goh  -  alle Bilder
  *
  *  ERZEUGT von tools/make_sprites.py - nicht von Hand aendern.
  *
- *  Jeder Chunk ist ein GEOS-Bitmap: Breite, Hoehe (je 2 Byte), Packart
- *  (1 = PackBits), Art (0x12 = 8 Bit mit Maske, 0x11 = 4 Bit mit Maske),
- *  danach die gepackten Zeilen. Der Name sagt, zu welchem Satz es gehoert:
+ *  Jeder Chunk beginnt mit der Lage seiner Zeilen (je ein Wort), dann
+ *  folgen die Zeilen als Lauflaengen; Aufbau siehe DrawRuns in kmal.goh.
+ *  Der Name sagt, zu welchem Satz ein Bild gehoert:
  *  A = 256 und mehr Farben, B = 16 Farben; 2, 3, 4 = Groesse 1fach,
  *  1,5fach, 2fach (wie die Variable sz im Programm).
  *
@@ -341,7 +346,7 @@ def main():
                 c = sets[z][n]
                 if bits == 8: rgb, op = c.small_rgb(); pix = np.where(op, to8(rgb), -1)
                 else: pix = c.small16()
-                prev[tag,z,n] = pix; d = bitmap(pix, bits)
+                prev[tag,z,n] = pix; d = packed(pix)
                 if size+len(d) > 8000: flush()          # GEOS mag Bloecke bis 8 KB: leichter auszulagern
                 body.append('@chunk byte %s%d_%s[] = {\n'%(tag,z,n)+',\n'.join('    '+','.join(map(str,d[i:i+20])) for i in range(0,len(d),20))+'\n};\n\n')
                 size += len(d)

@@ -1,82 +1,22 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
- *  DATEI:     kland.goh  -  Farben und die Landschaft
+ *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  DATEI:     kland.goh  -  die Landschaft
  *
- *  Himmel, Huegel, Baeume und Wiese werden mit gewoehnlichen GEOS-
- *  Grafikbefehlen gemalt, passend zur Fenstergroesse. kbild.goh ruft
- *  DrawLandscape bei jeder neuen Groesse und zu jedem Level einmal auf
- *  und bewahrt das Ergebnis als Bitmap auf.
+ *  Himmel, Huegel, Baeume und Wiese, passend zur Fenstergroesse. Weil
+ *  fast alles davon einfarbige Flaechen sind, wird die Landschaft nicht
+ *  als Bitmap aufbewahrt (das waere ueber ein Megabyte), sondern kurz:
+ *    - der Himmel als vier Farben je Zeile, die sich wiederholen,
+ *    - alles davor als Lauflaengen (siehe DrawRuns), in Baendern von
+ *      BAND Zeilen, je Band ein Speicherblock.
+ *  LandInit rechnet das bei jeder neuen Groesse und zu jedem Level einmal
+ *  aus, PaintLand malt ein Stueck davon.
  *
  *  Es gibt vier Tageszeiten (sSky); sie wechseln von Level zu Level.
  *
  ***********************************************************************/
 
 #pragma code_seg("LandCode")
-
-/***********************************************************************
- *              Farben
- ***********************************************************************/
-
-/* Farbnamen: Index in colTab */
-#define CL_BLACK    0
-#define CL_WHITE    1
-#define CL_BAR      2           /* Leiste und Tafel: GEOS-Grau */
-#define CL_BARD     3           /* ... Schattenkante */
-#define CL_TITLE    4           /* ... Kopfzeile der Tafel */
-#define CL_ACCENT   5           /* ... hervorgehobener Text */
-#define CL_PAD1     6           /* Pad: Licht, Mitte, Schatten */
-#define CL_PAD2     7
-#define CL_PAD3     8
-#define CL_RIBBON   9           /* Band am Geschenkstein */
-#define CL_TRUNK    10
-#define CL_WALL     11          /* Haeuschen */
-#define CL_ROOF     12
-#define CL_GLASS    13
-#define NUM_CL      14
-
-/* Farbe im 16-Farben-Satz (GEOS-Index), dann Rot, Gruen, Blau. Die Werte
- * sind Vielfache von 51: diese Toene gibt es in der GEOS-Palette genau. */
-static const byte colTab[NUM_CL][4] = {
-    { C_BLACK,         0,   0,   0 },
-    { C_WHITE,       255, 255, 255 },
-    { C_LIGHT_GRAY,  204, 204, 204 },
-    { C_DARK_GRAY,   102, 102, 102 },
-    { C_BLUE,         51,  51, 153 },
-    { C_RED,         204,   0,   0 },
-    { C_YELLOW,      255, 255, 153 },
-    { C_YELLOW,      255, 204,  51 },
-    { C_BROWN,       255, 153,   0 },
-    { C_YELLOW,      255, 255, 102 },
-    { C_BROWN,       102,  51,   0 },
-    { C_WHITE,       255, 255, 204 },
-    { C_LIGHT_RED,   204,  51,  51 },
-    { C_YELLOW,      255, 255, 102 }
-};
-
-/* Flaechenfarbe setzen */
-static void
-Area(word c)
-{
-    const byte *p = colTab[c];
-    if (sRgb) GrSetAreaColor(curGs, CF_RGB, p[1], p[2], p[3]);
-    else GrSetAreaColor(curGs, CF_INDEX, p[0], 0, 0);
-}
-
-/* Dasselbe mit einem Eintrag {Index, Rot, Gruen, Blau} */
-static void
-AreaP(const byte *p)
-{
-    if (sRgb) GrSetAreaColor(curGs, CF_RGB, p[1], p[2], p[3]);
-    else GrSetAreaColor(curGs, CF_INDEX, p[0], 0, 0);
-}
-
-/* Kreis oder Ellipse um x, y */
-static void
-Oval(sword x, sword y, sword rx, sword ry)
-{
-    GrFillEllipse(curGs, x - rx, y - ry, x + rx, y + ry);
-}
 
 /***********************************************************************
  *              Tageszeiten
@@ -86,45 +26,64 @@ Oval(sword x, sword y, sword rx, sword ry)
 
 typedef struct {
     byte stop[NUM_STOPS][3];    /* Rot, Gruen, Blau */
-    byte back[4];               /* ferne Huegel: Index, Rot, Gruen, Blau */
-    byte hill[4];               /* nahe Huegel */
-    byte tree[4];               /* Baumkronen */
-    byte grass[4];              /* Wiese */
-    byte edge[4];               /* ihre helle Kante, Grashalme */
+    byte stop16[NUM_STOPS];     /* dasselbe in Standardfarben */
+    byte back[CSIZE];           /* ferne Huegel; Farben siehe PairOf */
+    byte hill[CSIZE];           /* nahe Huegel */
+    byte tree[CSIZE];           /* Baumkronen */
+    byte grass[CSIZE];          /* Wiese */
+    byte edge[CSIZE];           /* ihre helle Kante, Grashalme */
 } SkyLook;
 
-/* Index = sSky: Tag, Abend, Nacht, Morgen. Huegel und Wiese wieder in
- * Vielfachen von 51, damit sie glatt sind und nicht gerastert. */
+/* Index = sSky: Tag, Abend, Nacht, Morgen */
 static const SkyLook skyTab[NUM_SKY] = {
     { { { 51,102,220}, { 90,153,250}, {143,204,255}, {194,240,255}, {240,255,255} },
-      { C_LIGHT_CYAN,  153,204,204 }, { C_GREEN,    51,153, 51 },
-      { C_GREEN,         0,102, 51 }, { C_LIGHT_GREEN, 102,204, 51 },
-      { C_WHITE,       204,255,102 } },
+      { C_LIGHT_BLUE, C_LIGHT_BLUE, C_LIGHT_CYAN, C_LIGHT_CYAN, C_WHITE },
+      { C_CYAN, C_LIGHT_CYAN, P(3,4,4) },  { C_GREEN, C_GREEN, P(1,3,1) },
+      { C_BLACK, C_GREEN, P(0,2,1) },      { C_LIGHT_GREEN, C_LIGHT_GREEN, P(2,4,1) },
+      { C_WHITE, C_WHITE, P(4,5,2) } },
     { { { 51, 40,120}, {140, 60,150}, {230,102,120}, {255,160, 90}, {255,224,130} },
-      { C_VIOLET,      153,102,153 }, { C_BROWN,   102,102, 51 },
-      { C_BLACK,        51, 51, 51 }, { C_GREEN,   102,153, 51 },
-      { C_YELLOW,      204,204, 51 } },
+      { C_BLUE, C_VIOLET, C_LIGHT_VIOLET, C_YELLOW, C_YELLOW },
+      { C_BLUE, C_VIOLET, P(3,2,3) },      { C_BROWN, C_GREEN, P(2,2,1) },
+      { C_BLACK, C_BLACK, P(1,1,1) },      { C_GREEN, C_GREEN, P(2,3,1) },
+      { C_LIGHT_GREEN, C_LIGHT_GREEN, P(4,4,1) } },
     { { {  0,  0, 51}, { 10, 20, 84}, { 30, 51,130}, { 60, 90,180}, { 96,130,210} },
-      { C_BLUE,         51, 51,102 }, { C_DARK_GRAY, 0, 51, 51 },
-      { C_BLACK,         0,  0, 51 }, { C_GREEN,     0,102, 51 },
-      { C_LIGHT_GREEN,  51,153,102 } },
+      { C_BLACK, C_BLUE, C_BLUE, C_LIGHT_BLUE, C_LIGHT_BLUE },
+      { C_BLUE, C_BLUE, P(1,1,2) },        { C_BLACK, C_GREEN, P(0,1,1) },
+      { C_BLACK, C_BLACK, P(0,0,1) },      { C_GREEN, C_GREEN, P(0,2,1) },
+      { C_LIGHT_GREEN, C_LIGHT_GREEN, P(1,3,2) } },
     { { { 84,153,220}, {140,204,240}, {204,235,240}, {255,225,190}, {255,200,160} },
-      { C_LIGHT_GRAY,  204,153,204 }, { C_CYAN,    102,153,102 },
-      { C_GREEN,        51,102,102 }, { C_LIGHT_GREEN, 153,204,102 },
-      { C_YELLOW,      255,255,153 } }
+      { C_CYAN, C_LIGHT_CYAN, C_WHITE, C_YELLOW, C_YELLOW },
+      { C_LIGHT_GRAY, C_LIGHT_VIOLET, P(4,3,4) }, { C_CYAN, C_GREEN, P(2,3,2) },
+      { C_GREEN, C_BLACK, P(1,2,2) },      { C_LIGHT_GREEN, C_LIGHT_GREEN, P(3,4,2) },
+      { C_YELLOW, C_YELLOW, P(5,5,3) } }
 };
 
-/* Verlauf in Streifen von zwei Punkten. Die Zwischentoene rastert GEOS
- * selbst (CMT_DITHER), auch mit 16 Farben. */
+/* Haeuschen und Staemme */
+static const byte colTrunk[CSIZE] = { C_BROWN, C_BROWN, P(2,1,0) };
+static const byte colWall[CSIZE]  = { C_WHITE, C_WHITE, P(5,5,4) };
+static const byte colRoof[CSIZE]  = { C_LIGHT_RED, C_LIGHT_RED, P(4,1,1) };
+static const byte colGlass[CSIZE] = { C_YELLOW, C_YELLOW, P(5,5,2) };
+
+/***********************************************************************
+ *              Himmel
+ ***********************************************************************/
+
+static MemHandle sSkyRows;      /* vier Farben je Zeile */
+
+/* Schwellen zum Mischen zweier Farben, 4 x 4 Punkte */
+static const byte bayer[4][4] = {
+    { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 }
+};
+
+/* Verlauf berechnen: je Zeile vier Punkte, die sich waagerecht wiederholen */
 static void
-DrawSky(const SkyLook *s)
+MakeSky(const SkyLook *s, byte *d)
 {
     sword y;
-    word  i, f, k;
-    byte  c[3];
+    word  i, f, k, x, v;
+    word  q[3];                 /* Rot, Gruen, Blau in 1/16 Palettenstufen */
 
-    GrSetAreaColorMap(curGs, CMT_DITHER);
-    for (y = 0; y < H; y += 2) {
+    for (y = 0; y < H; y++) {
         /* k = Lage in 1/64 zwischen zwei Farben; unten sind Huegel davor */
         k = (word) ((dword) y * ((NUM_STOPS - 1) * 64) / (word) H);
         k += k / 6;
@@ -132,12 +91,19 @@ DrawSky(const SkyLook *s)
         i = k / 64;
         f = k % 64;
         for (k = 0; k < 3; k++) {
-            c[k] = (byte) ((s->stop[i][k] * (64 - f) + s->stop[i + 1][k] * f) / 64);
+            v = (s->stop[i][k] * (64 - f) + s->stop[i + 1][k] * f) / 64;
+            q[k] = v * 80 / 255;
         }
-        GrSetAreaColor(curGs, CF_RGB, c[0], c[1], c[2]);
-        GrFillRect(curGs, 0, y, W, y + 2);
+        for (x = 0; x < 4; x++) {
+            v = bayer[y & 3][x];
+            if (sRgb) {
+                *d++ = (byte) P((q[0] + 15 - v) / 16, (q[1] + 15 - v) / 16,
+                                (q[2] + 15 - v) / 16);
+            } else {
+                *d++ = s->stop16[f / 4 > v ? i + 1 : i];
+            }
+        }
     }
-    GrSetAreaColorMap(curGs, CMT_CLOSEST);
 }
 
 /***********************************************************************
@@ -148,137 +114,303 @@ DrawSky(const SkyLook *s)
 #define SIN(a)      ((sword) sinTab[(byte) (a)])
 
 /* Oberkanten an der Stelle x: ferne Huegel, nahe Huegel, Wiese */
-static sword
-FarY(sword x)
-{
-    word v = (word) x * 2 / sz;
-    return H - H / 6 - Z(26) +
-           (sword) ((sdword) (H / 12) * (SIN(v * 3 / 4 + 40) + SIN(v * 2 + 7) / 3) / 64);
-}
-static sword
-HillY(sword x)
-{
-    word v = (word) x * 2 / sz;
-    return H - H / 9 - Z(24) +
-           (sword) ((sdword) (H / 9) * (SIN(v * 5 / 4) + SIN(v * 11 / 4 + 90) / 4) / 256);
-}
-static sword
-GrassY(sword x)
-{
-    return H - Z(25) + Z(SIN((word) x * 4 / sz) / 16);
-}
-
-/* Flaeche unter einer dieser Kanten fuellen, um dy nach unten versetzt.
- * (Eine Kennung statt eines Funktionszeigers: der Code liegt in einem
- * verschiebbaren Block, den GEOS nur bei direkten Aufrufen selbst sperrt.) */
-#define G_FAR       0
+#define G_BACK      0
 #define G_HILL      1
 #define G_GRASS     2
-#define MAX_PTS     260
-static Point landPt[MAX_PTS];
-static void
-Ground(word which, sword dy)
+#define NUM_GROUND  3
+static sword groundMin[NUM_GROUND], groundMax[NUM_GROUND];  /* hoechster und
+                                 * tiefster Punkt jeder Kante */
+static sword
+GroundY(word which, sword x)
 {
-    word  n = 0;
-    sword x;
+    word v = (word) x * 2 / sz;
 
-    for (x = 0; n < MAX_PTS - 3; x += Z(8)) {
-        landPt[n].P_x = x;
-        landPt[n].P_y = dy + (which == G_FAR ? FarY(x) :
-                              which == G_HILL ? HillY(x) : GrassY(x));
-        n++;
-        if (x >= W) break;
+    if (which == G_BACK) {
+        return H - H / 6 - Z(26) +
+           (sword) ((sdword) (H / 12) * (SIN(v * 3 / 4 + 40) + SIN(v * 2 + 7) / 3) / 64);
     }
-    landPt[n].P_x = x;
-    landPt[n].P_y = H;
-    n++;
-    landPt[n].P_x = 0;
-    landPt[n].P_y = H;
-    n++;
-    GrFillPolygon(curGs, ODD_EVEN, landPt, n);
+    if (which == G_HILL) {
+        return H - H / 9 - Z(24) +
+           (sword) ((sdword) (H / 9) * (SIN(v * 5 / 4) + SIN(v * 11 / 4 + 90) / 4) / 256);
+    }
+    return H - Z(25) + Z(SIN(v * 2) / 16);
+}
+
+/* Kante fuer jede Spalte nach top[0 .. W-1]; zwischen den Stuetzstellen
+ * (alle Z(8) Punkte) gerade verbunden */
+static void
+MakeGround(word which, sword *top)
+{
+    sword x, i, step = Z(8), a, b = GroundY(which, 0);
+
+    groundMin[which] = groundMax[which] = b;
+    for (x = 0; x < W; x += step) {
+        a = b;
+        b = GroundY(which, x + step);
+        if (b < groundMin[which]) groundMin[which] = b;
+        if (b > groundMax[which]) groundMax[which] = b;
+        for (i = 0; i < step && x + i < W; i++) *top++ = a + (b - a) * i / step;
+    }
+}
+
+/* Alles unter der Kante (dy tiefer) in diesem Stueck fuellen. Nur in den
+ * Zeilen, durch die die Kante laeuft, muss jeder Punkt geprueft werden. */
+static void
+FillGround(word which, const sword *top, sword dy, word pair)
+{
+    byte *d = cvP;
+    sword y, x;
+    word  c;
+
+    top += which * W;
+    for (y = cvT - dy; y < cvB - dy; y++) {
+        if (y < groundMin[which]) {
+            d += cvW;
+            continue;
+        }
+        if (y >= groundMax[which]) {
+            FillBox(0, y + dy, W, cvB, pair);
+            return;
+        }
+        c = ((y + dy) & 1) ? (pair >> 8) | (pair << 8) : pair;
+        for (x = 0; x < W; x++, d++) {
+            if (y >= top[x]) *d = (byte) c;
+            c = (c >> 8) | (c << 8);
+        }
+    }
+}
+
+/* Gefuellte Ellipse um x, y */
+static void
+FillOval(sword x, sword y, sword rx, sword ry, word pair)
+{
+    sword  i, w = 0;
+    sdword rr = (sdword) rx * rx, all = rr * ry * ry;
+
+    if (y + ry < cvT || y - ry >= cvB) return;
+    for (i = -ry; i <= ry; i++) {
+        /* w = halbe Breite in dieser Zeile, waechst und schrumpft */
+        while (w < rx && (sdword) (w + 1) * (w + 1) * ry * ry + rr * i * i <= all) w++;
+        while (w > 0 && (sdword) w * w * ry * ry + rr * i * i > all) w--;
+        FillBox(x - w, y + i, x + w + 1, y + i + 1, pair);
+    }
 }
 
 /* Laubbaum, der bei x auf dem nahen Huegel steht; g = Groesse */
 static void
 Tree(const SkyLook *s, sword x, sword g)
 {
-    sword y = HillY(x) + Z(3);
+    sword y = GroundY(G_HILL, x) + Z(3);
+    word  c = PairOf(s->tree);
 
-    Area(CL_TRUNK);
-    GrFillRect(curGs, x - Z(1), y - g, x + Z(2), y);
-    AreaP(s->tree);
-    Oval(x - g / 2, y - g, g * 5 / 8, g / 2);
-    Oval(x + g / 2, y - g, g * 5 / 8, g / 2);
-    Oval(x, y - g * 3 / 2, g * 3 / 4, g * 5 / 8);
+    FillBox(x - Z(1), y - g, x + Z(2), y, PairOf(colTrunk));
+    FillOval(x - g / 2, y - g, g * 5 / 8, g / 2, c);
+    FillOval(x + g / 2, y - g, g * 5 / 8, g / 2, c);
+    FillOval(x, y - g * 3 / 2, g * 3 / 4, g * 5 / 8, c);
 }
 
 /* Kleines Haus auf dem Huegel, abends und nachts mit Licht */
 static void
 House(sword x)
 {
-    Point p[3];
-    sword y = HillY(x) + Z(4);
+    sword y = GroundY(G_HILL, x) + Z(4), i;
 
-    Area(CL_WALL);
-    GrFillRect(curGs, x, y - Z(16), x + Z(24), y);
-    Area(CL_TRUNK);
-    GrFillRect(curGs, x + Z(4), y - Z(10), x + Z(9), y);
-    if (sSky == SKY_DAY || sSky == SKY_MORN) {
-        GrFillRect(curGs, x + Z(13), y - Z(11), x + Z(20), y - Z(5));
-    } else {
-        Area(CL_GLASS);
-        GrFillRect(curGs, x + Z(13), y - Z(11), x + Z(20), y - Z(5));
+    FillBox(x, y - Z(16), x + Z(24), y, PairOf(colWall));
+    FillBox(x + Z(4), y - Z(10), x + Z(9), y, PairOf(colTrunk));
+    FillBox(x + Z(13), y - Z(11), x + Z(20), y - Z(5),
+            PairOf(sSky == SKY_DAY || sSky == SKY_MORN ? colTrunk : colGlass));
+    FillBox(x + Z(16), y - Z(28), x + Z(20), y - Z(18), PairOf(colRoof));
+    for (i = 0; i < Z(12); i++) {           /* Dach, Zeile fuer Zeile */
+        FillBox(x + Z(12) - i * 4 / 3 - 1, y - Z(28) + i,
+                x + Z(12) + i * 4 / 3 + 1, y - Z(28) + i + 1, PairOf(colRoof));
     }
-    Area(CL_ROOF);
-    GrFillRect(curGs, x + Z(16), y - Z(28), x + Z(20), y - Z(18));
-    p[0].P_x = x - Z(4);
-    p[0].P_y = y - Z(16);
-    p[1].P_x = x + Z(12);
-    p[1].P_y = y - Z(28);
-    p[2].P_x = x + Z(28);
-    p[2].P_y = y - Z(16);
-    GrFillPolygon(curGs, ODD_EVEN, p, 3);
 }
 
-/***********************************************************************
- *              DrawLandscape
- ***********************************************************************
- * ZWECK:       Die ganze Landschaft nach curGs malen, W x H Punkte.
- * AUFGERUFEN:  BufInit; ohne unsichtbare Bitmaps auch PaintScene
- ***********************************************************************/
+/* Alles vor dem Himmel in das offene Stueck malen (volle Breite) */
 static void
-DrawLandscape(void)
+PaintBand(const SkyLook *s, const sword *top)
 {
     static const byte treeTab[][2] = {  /* Ort in 1/64 der Breite, Groesse */
         { 5, 13 }, { 8, 17 }, { 21, 12 }, { 40, 15 }, { 43, 12 }, { 59, 18 }
     };
-    const SkyLook *s = &skyTab[sSky];
-    word  i;
+    word  i, c;
     sword x, y;
 
-    DrawSky(s);
     DrawSprite(sSky == SKY_NIGHT ? SP_MOON : SP_SUN, W - Z(84), hudH + Z(4));
-    AreaP(s->back);
-    Ground(G_FAR, 0);
-    for (i = 0; i < sizeof(treeTab) / sizeof(treeTab[0]); i++) {
-        Tree(s, (sword) ((dword) W * treeTab[i][0] / 64), Z(treeTab[i][1]));
+    if (cvB < H / 2) return;            /* hier oben ist nur Himmel */
+    c = PairOf(s->edge);
+    if (cvT - Z(2) >= groundMax[G_GRASS]) {     /* hier unten nur Wiese */
+        FillBox(0, cvT, W, cvB, PairOf(s->grass));
+    } else {
+        FillGround(G_BACK, top, 0, PairOf(s->back));
+        for (i = 0; i < sizeof(treeTab) / sizeof(treeTab[0]); i++) {
+            Tree(s, (sword) ((dword) W * treeTab[i][0] / 64), Z(treeTab[i][1]));
+        }
+        House((sword) ((dword) W * 49 / 64));
+        FillGround(G_HILL, top, 0, PairOf(s->hill));
+        FillGround(G_GRASS, top, 0, c);
+        FillGround(G_GRASS, top, Z(2), PairOf(s->grass));
     }
-    House((sword) ((dword) W * 49 / 64));
-    AreaP(s->hill);
-    Ground(G_HILL, 0);
-    AreaP(s->edge);
-    Ground(G_GRASS, 0);
-    AreaP(s->grass);
-    Ground(G_GRASS, Z(2));
 
     /* Grashalme, immer an denselben Stellen */
-    AreaP(s->edge);
     for (i = 0, x = Z(7); x < W; i++, x += Z(11 + (i * 7) % 9)) {
-        y = GrassY(x) + Z(8 + (i * 5) % 14);
-        GrFillRect(curGs, x, y, x + Z(1), y + Z(4));
-        GrFillRect(curGs, x + Z(2), y - Z(2), x + Z(3), y + Z(4));
-        GrFillRect(curGs, x + Z(4), y + Z(1), x + Z(5), y + Z(4));
+        y = top[2 * W + x] + Z(8 + (i * 5) % 14);
+        FillBox(x, y, x + Z(1), y + Z(4), c);
+        FillBox(x + Z(2), y - Z(2), x + Z(3), y + Z(4), c);
+        FillBox(x + Z(4), y + Z(1), x + Z(5), y + Z(4), c);
     }
+}
+
+/***********************************************************************
+ *              Lauflaengen
+ ***********************************************************************/
+
+#define CLEAR       255         /* im Band: hier ist der Himmel zu sehen */
+
+/* Eine Zeile s mit W Punkten packen (Format siehe DrawRuns).
+ * RUECKGABE: Ende der gepackten Zeile */
+static byte *
+PackRow(const byte *s, byte *d)
+{
+    const byte *end = s + W, *p, *q;
+    word        n;
+
+    while (end > s && end[-1] == CLEAR) end--;
+    while (s < end) {
+        for (p = s + 1; p < end && *p == *s; p++) ;
+        n = p - s;
+        if (*s == CLEAR) {
+            if (n > 63) n = 63;
+            *d++ = (byte) n;
+        } else if (n >= 3) {
+            if (n > 64) n = 64;
+            *d++ = (byte) (63 + n);
+            *d++ = *s;
+        } else {
+            /* einzelne Punkte, bis wieder drei gleiche kommen */
+            for (q = s, n = 0; q < end && n < 128 && *q != CLEAR; q++, n++) {
+                if (q + 2 < end && q[0] == q[1] && q[0] == q[2]) break;
+            }
+            *d++ = (byte) (127 + n);
+            CopyFwd(d, s, n);
+            d += n;
+        }
+        s += n;
+    }
+    *d++ = 0;
+    return d;
+}
+
+/***********************************************************************
+ *              LandInit, LandFree, PaintLand
+ ***********************************************************************/
+
+#define BAND        8                   /* Zeilen je Band */
+static MemHandle sBand[MAX_H / BAND + 1];   /* NullHandle = nur Himmel */
+static Boolean   sLand;                 /* die Landschaft ist berechnet ... */
+static byte      sLandSky;              /* ... und zwar fuer diese Tageszeit */
+
+/* Freigeben; vor dem naechsten Zeichnen rechnet LandInit sie neu */
+static void
+LandFree(void)
+{
+    word i;
+
+    for (i = 0; i <= MAX_H / BAND; i++) {
+        if (sBand[i]) MemFree(sBand[i]);
+        sBand[i] = NullHandle;
+    }
+    if (sSkyRows) MemFree(sSkyRows);
+    sSkyRows = NullHandle;
+    sLand = FALSE;
+}
+
+/* Landschaft fuer die jetzige Groesse und Tageszeit berechnen. Fehlt der
+ * Speicher, bleibt es an der Stelle beim Himmel. */
+static void
+LandInit(void)
+{
+    const SkyLook *s = &skyTab[sSky];
+    MemHandle   hTop, hBuf, hPack;
+    sword      *top;
+    byte       *pack, *e, *d;
+    word        i, y, *tab;
+
+    if (sLand && sLandSky == sSky) return;
+    LandFree();
+    sLand = TRUE;
+    sLandSky = sSky;
+    sSkyRows = MemAlloc((word) H * 4, HF_SWAPABLE, 0);
+    if (!sSkyRows) return;
+    MakeSky(s, (byte *) MemLock(sSkyRows));
+    MemUnlock(sSkyRows);
+
+    hTop = MemAlloc((word) W * NUM_GROUND * sizeof(sword), HF_SWAPABLE, 0);
+    hBuf = MemAlloc((word) W * BAND, HF_SWAPABLE, 0);
+    /* schlimmster Fall: anderthalb Bytes je Punkt */
+    hPack = MemAlloc((word) W * BAND / 2 * 3 + 64, HF_SWAPABLE, 0);
+    if (hTop && hBuf && hPack) {
+        top = (sword *) MemLock(hTop);
+        for (i = 0; i < NUM_GROUND; i++) MakeGround(i, top + i * W);
+        cvP = (byte *) MemLock(hBuf);
+        pack = (byte *) MemLock(hPack);
+        cvL = 0;
+        cvR = W;
+        cvW = W;
+        for (i = 0; i * BAND < (word) H; i++) {
+            cvT = i * BAND;
+            cvB = cvT + BAND;
+            FillPair(cvP, CLEAR * 0x101, (word) W * BAND);
+            PaintBand(s, top);
+            /* vorn die Lage der Zeilen, dann die Zeilen */
+            tab = (word *) pack;
+            e = pack + BAND * sizeof(word);
+            for (y = 0; y < BAND; y++) {
+                tab[y] = e - pack;
+                e = PackRow(cvP + y * W, e);
+            }
+            if (e - pack == BAND * (sizeof(word) + 1)) continue;    /* leer */
+            sBand[i] = MemAlloc(e - pack, HF_SWAPABLE, 0);
+            if (!sBand[i]) continue;
+            d = (byte *) MemLock(sBand[i]);
+            CopyFwd(d, pack, e - pack);
+            MemUnlock(sBand[i]);
+        }
+        MemUnlock(hTop);
+        MemUnlock(hBuf);
+        MemUnlock(hPack);
+    }
+    if (hTop) MemFree(hTop);
+    if (hBuf) MemFree(hBuf);
+    if (hPack) MemFree(hPack);
+}
+
+/* Landschaft in das offene Stueck malen; es wird dabei ganz gefuellt */
+static void
+PaintLand(void)
+{
+    const byte *sky, *band = NULL;
+    byte       *d = cvP;
+    word        y, i, x = cvL;
+
+    if (!sSkyRows) {
+        FillBox(cvL, cvT, cvR, cvB, C_LIGHT_CYAN * 0x101);
+        return;
+    }
+    sky = (const byte *) MemLock(sSkyRows) + cvT * 4;
+    for (y = cvT; y < (word) cvB; y++, sky += 4, d += cvW) {
+        /* vier Punkte, dann die Zeile aus sich selbst fortsetzen */
+        for (i = 0; i < 4 && i < cvW; i++) d[i] = sky[(x + i) & 3];
+        if (cvW > 4) CopyFwd(d + 4, d, cvW - 4);
+        if (!sBand[y / BAND]) continue;
+        if (!band) band = (const byte *) MemLock(sBand[y / BAND]);
+        DrawRuns(band + ((const word *) band)[y % BAND], d, -cvL);
+        if (y % BAND == BAND - 1 || y == (word) cvB - 1) {
+            MemUnlock(sBand[y / BAND]);
+            band = NULL;
+        }
+    }
+    MemUnlock(sSkyRows);
 }
 
 #pragma code_seg()

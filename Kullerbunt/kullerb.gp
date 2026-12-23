@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+#  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
 #  DATEI:     kullerb.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################
@@ -45,7 +45,6 @@ resource SprA32       lmem read-only shared
 resource SprA33       lmem read-only shared
 resource SprA34       lmem read-only shared
 resource SprA35       lmem read-only shared
-resource SprA36       lmem read-only shared
 resource SprA40       lmem read-only shared
 resource SprA41       lmem read-only shared
 resource SprA42       lmem read-only shared
@@ -55,8 +54,6 @@ resource SprA45       lmem read-only shared
 resource SprA46       lmem read-only shared
 resource SprA47       lmem read-only shared
 resource SprA48       lmem read-only shared
-resource SprA49       lmem read-only shared
-resource SprA410      lmem read-only shared
 resource SprB20       lmem read-only shared
 resource SprB21       lmem read-only shared
 resource SprB22       lmem read-only shared
@@ -71,10 +68,10 @@ resource SprB42       lmem read-only shared
 resource SprB43       lmem read-only shared
 resource SprB44       lmem read-only shared
 resource SprB45       lmem read-only shared
-resource SprB46       lmem read-only shared
 # <<< Bilder
 resource LandCode     code read-only shared
 resource DrawCode     code read-only shared
+resource HudCode      code read-only shared
 resource LogicCode    code read-only shared
 
 export KContentClass

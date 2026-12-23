@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
  *  DATEI:     kullerb.goc  -  Hauptdatei: Klassen, Oberflaeche, Nachrichten
  *
  *  Kuller, eine kleine gelbe Kugel, huepft vom Pad "Hopsa" und raeumt
@@ -19,9 +19,10 @@
  *                 ganz unten die Nachrichten (@method)
  *   klevel.goh    die zwoelf Level als Textbilder
  *   klogik.goh    die Spielregeln: Aufteilung, Kugel, Pad, Geschenke
- *   kbild.goh     Leiste, Tafel und Figuren zeichnen, ohne Flackern
- *   kstein.goh    Steine und Pad zeichnen
- *   kland.goh     die Landschaft, gemalt mit GEOS-Grafikbefehlen
+ *   kbild.goh     was sich geaendert hat, Leiste und Tafel
+ *   kmal.goh      Bilder im Speicher zusammensetzen, dazu kasm.h
+ *   kstein.goh    Steine und Pad
+ *   kland.goh     die Landschaft
  *   kton.goh      die Klaenge
  *   ksprite.goh   alle Bilder (erzeugt, nicht lesen)
  *   kicon.goh, klogo.goh   Programmsymbol und Logo
@@ -45,8 +46,7 @@
 #include <input.h>
 #include <initfile.h>
 #include <sound.h>
-#include <vm.h>
-#include <file.h>
+#include "kasm.h"
 
 /***********************************************************************
  *              Konstanten
@@ -295,7 +295,7 @@
     HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
 }
 @object GenGlyphClass KAboutLine1 = { GI_visMoniker = "Kullerbunt"; }
-@object GenGlyphClass KAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass KAboutLine2 = { GI_visMoniker = "Version 1.1"; }
 @object GenGlyphClass KAboutLogoGlyph = { GI_visMoniker = list { @KAboutLogo }; }
 @object GenGlyphClass KAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
 @object GenGlyphClass KAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
@@ -603,6 +603,7 @@ static byte    sHudDirty;                   /* HUD_...: Teile der Leiste neu */
 #define HUD_MSG     4
 #define HUD_LIVES   8
 #define HUD_ALL     15
+#define HUD_FRAME   16          /* Grundflaeche und Beschriftung */
 
 /* Text aus StringsUI. Der Block ist gesperrt, solange das Programm laeuft
  * (siehe MSG_GEN_PROCESS_OPEN_APPLICATION), darum gilt der Zeiger immer. */
@@ -644,9 +645,6 @@ static const sbyte dirTab[NUM_DIR][2] = {
     {39,-28}, {41,-25}, {42,-23}
 };
 
-/* wird schon in kland.goh und kstein.goh gebraucht, steht in kbild.goh */
-static void DrawSprite(word nr, sword x, sword y);
-
 @include "klevel.goh"
 
 static const optr levName[NUM_LEVELS] = {
@@ -656,6 +654,7 @@ static const optr levName[NUM_LEVELS] = {
 };
 
 @include "kton.goh"
+@include "kmal.goh"
 @include "kland.goh"
 @include "kstein.goh"
 @include "kbild.goh"
@@ -845,7 +844,8 @@ FieldInvalid(void)
     sOpen = FALSE;
     StopTimer();
     if (sMode == M_PLAY) TogglePause();
-    BufFree();
+    LandFree();
+    CanvasFree();
     @callsuper();
 }
 
@@ -862,7 +862,9 @@ FieldInvalid(void)
     GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
     GrGetMaskBounds(gstate, &mb);       /* rechts/unten einschliesslich */
     if (mb.R_right >= mb.R_left && mb.R_bottom >= mb.R_top) {
-        PaintAround(mb.R_left, mb.R_top, mb.R_right + 1, mb.R_bottom + 1);
+        LandInit();
+        ComposeAround(mb.R_left, mb.R_top, mb.R_right + 1, mb.R_bottom + 1);
+        if (mb.R_top < hudH) PaintHud(HUD_FRAME | HUD_ALL);
         if (sPanel) PaintPanel();
     }
     GrRestoreState(gstate);
@@ -1052,11 +1054,11 @@ Fullscreen(void)
     sTempo = (byte) selection;
 }
 
-/* Anderer Bildersatz: Zeichenflaechen im neuen Format anlegen lassen */
+/* Anderer Bildersatz: auch die Landschaft neu berechnen lassen */
 @method KFieldClass, MSG_KF_SET_COLORS
 {
     sRgb = (byte) selection;
-    BufFree();
+    LandFree();
     sFull = TRUE;
     ArmTimer();
 }

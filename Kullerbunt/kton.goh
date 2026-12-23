@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
  *  DATEI:     kton.goh  -  Klaenge ueber die Sound-Bibliothek
  *
  *  Das Spielfeld (UI-Thread) ruft Snd(SND_...) auf; das schickt eine

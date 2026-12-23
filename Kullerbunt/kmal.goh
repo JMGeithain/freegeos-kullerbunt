@@ -1,0 +1,192 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  DATEI:     kmal.goh  -  Bilder im Speicher zusammensetzen
+ *
+ *  Ein Stueck Spielfeld entsteht in einem eigenen Speicherblock, ein Byte
+ *  je Punkt, und kommt dann mit einem einzigen GrDrawBitmap auf den
+ *  Bildschirm. Das ist viel schneller, als GEOS jede Wolke und jeden
+ *  Stein einzeln zeichnen zu lassen, und es flackert nichts.
+ *
+ *  Ablauf (siehe Compose in kbild.goh):
+ *      CanvasOpen(l, t, r, b)      Stueck festlegen, Block sperren
+ *      FillBox, DrawSprite ...     hineinmalen, Koordinaten des Spielfelds
+ *      CanvasShow()                auf den Bildschirm, Block freigeben
+ *
+ *  Farben sind Nummern der GEOS-Palette (0-15 Standardfarben, 16-31 grau,
+ *  ab 40 Wuerfel aus 6 x 6 x 6). Ein "Paar" enthaelt zwei Farben, die sich
+ *  schachbrettartig abwechseln; so entstehen mit 16 Farben Mischtoene.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode")
+
+#define CANVAS_MAX  32000       /* groesstes Stueck in Bytes */
+
+/* Farbe des Wuerfels, r, g, b = 0 .. 5 (Rot, Gruen, Blau in Schritten von 51) */
+#define P(r, g, b)  (40 + 36 * (r) + 6 * (g) + (b))
+
+/* Farbtabellen haben drei Bytes je Farbe: zwei Standardfarben fuer den
+ * 16-Farben-Satz (gleich = glatt) und eine Palettennummer fuer den anderen */
+#define CSIZE       3
+static word
+PairOf(const byte *c)
+{
+    return sRgb ? c[2] * 0x101 : c[0] | (c[1] << 8);
+}
+
+/* Das Stueck, in das gerade gemalt wird */
+static MemHandle sCanvas;               /* Bitmap-Kopf und Punkte */
+static byte     *cvP;                   /* erster Punkt */
+static sword     cvL, cvT, cvR, cvB;    /* Rechteck, r/b ausschliesslich */
+static word      cvW;                   /* Bytes je Zeile */
+
+/* Rechteck l..b fuellen; was ausserhalb liegt, wird abgeschnitten */
+static void
+FillBox(sword l, sword t, sword r, sword b, word pair)
+{
+    byte *d;
+    word  n;
+
+    if (l < cvL) l = cvL;
+    if (t < cvT) t = cvT;
+    if (r > cvR) r = cvR;
+    if (b > cvB) b = cvB;
+    if (l >= r || t >= b) return;
+    n = r - l;
+    d = cvP + (word) (t - cvT) * cvW + (word) (l - cvL);
+    if ((l + t) & 1) pair = (pair >> 8) | (pair << 8);
+    for (; t < b; t++) {
+        FillPair(d, pair, n);
+        d += cvW;
+        pair = (pair >> 8) | (pair << 8);
+    }
+}
+
+/***********************************************************************
+ *              DrawRuns
+ ***********************************************************************
+ * ZWECK:       Eine Zeile aus Lauflaengen malen, auf das Stueck begrenzt.
+ * PARAMETER:   p   die Zeile: Bytes
+ *                    0           Ende
+ *                    1 .. 63     so viele Punkte ueberspringen
+ *                    64 .. 127   n - 63 Punkte in der folgenden Farbe
+ *                    128 .. 255  n - 127 einzelne Farben folgen
+ *              d   Anfang der Zeile im Stueck
+ *              x   wo die Zeile beginnt, ab der linken Kante des Stuecks
+ ***********************************************************************/
+static void
+DrawRuns(const byte *p, byte *d, sword x)
+{
+    word  k;
+    sword n, a, e, w = (sword) cvW;
+
+    while (x < w && (k = *p++) != 0) {
+        if (k < 64) {
+            x += k;
+            continue;
+        }
+        if (k < 128) {
+            n = k - 63;
+            a = (x < 0) ? 0 : x;
+            e = (x + n > w) ? w : x + n;
+            if (a < e) FillPair(d + a, *p * 0x101, e - a);
+            p++;
+        } else {
+            n = k - 127;
+            a = (x < 0) ? 0 : x;
+            e = (x + n > w) ? w : x + n;
+            if (a < e) CopyFwd(d + a, p + (a - x), e - a);
+            p += n;
+        }
+        x += n;
+    }
+}
+
+/* Bild nr im passenden Satz malen. Der Bilderblock wird nur dafuer
+ * gesperrt; GEOS darf ihn danach wieder auslagern. */
+static void
+DrawSprite(word nr, sword x, sword y)
+{
+    optr        o;
+    const byte *p;
+    byte       *d;
+    sword       t = y, b = y + SPR_H(nr);
+
+    if (t < cvT) t = cvT;
+    if (b > cvB) b = cvB;
+    if (t >= b || x >= cvR || x + SPR_W(nr) <= cvL) return;
+    o = sprTab[sRgb][sz - 2][nr];
+    MemLock(OptrToHandle(o));
+    p = (const byte *) LMemDeref(o);
+    d = cvP + (word) (t - cvT) * cvW;
+    for (; t < b; t++) {
+        /* am Anfang steht die Lage der Zeilen, je ein Wort */
+        DrawRuns(p + ((const word *) p)[t - y], d, x - cvL);
+        d += cvW;
+    }
+    MemUnlock(OptrToHandle(o));
+}
+
+/* Stueck beginnen. RUECKGABE: FALSE = kein Speicher */
+static Boolean
+CanvasOpen(sword l, sword t, sword r, sword b)
+{
+    if (!sCanvas) {
+        sCanvas = MemAlloc(CANVAS_MAX + sizeof(Bitmap), HF_SWAPABLE, 0);
+        if (!sCanvas) return FALSE;
+    }
+    cvP = (byte *) MemLock(sCanvas) + sizeof(Bitmap);
+    cvL = l;
+    cvT = t;
+    cvR = r;
+    cvB = b;
+    cvW = r - l;
+    return TRUE;
+}
+
+/* Fertiges Stueck mit curGs auf den Bildschirm bringen */
+static void
+CanvasShow(void)
+{
+    Bitmap *bm = (Bitmap *) (cvP - sizeof(Bitmap));
+    byte   *s, *d;
+    word    n;
+
+    bm->B_width = cvW;
+    bm->B_height = cvB - cvT;
+    bm->B_compact = BMC_UNCOMPACTED;
+    bm->B_type = BMF_8BIT;
+    if (!sRgb) {                /* 16 Farben: zwei Punkte in ein Byte */
+        bm->B_type = BMF_4BIT;
+        s = d = cvP;
+        for (n = cvW / 2 * (word) (cvB - cvT); n; n--) {
+            *d++ = (s[0] << 4) | s[1];
+            s += 2;
+        }
+    }
+    GrDrawBitmap(curGs, cvL, cvT, bm, 0);
+    MemUnlock(sCanvas);
+}
+
+static void
+CanvasFree(void)
+{
+    if (sCanvas) MemFree(sCanvas);
+    sCanvas = NullHandle;
+}
+
+/* Einzelnes Bild auf einfarbigem Grund (Palettennummer), fuer Leiste und
+ * Tafel */
+static void
+DrawIcon(word nr, sword x, sword y, word ground)
+{
+    sword l = x & ~1;           /* gerade Breite, siehe CanvasShow */
+
+    if (!CanvasOpen(l, y, l + ((SPR_W(nr) + (x & 1) + 1) & ~1), y + SPR_H(nr))) return;
+    FillBox(cvL, cvT, cvR, cvB, ground * 0x101);
+    DrawSprite(nr, x, y);
+    CanvasShow();
+}
+
+#pragma code_seg()

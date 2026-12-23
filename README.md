@@ -63,15 +63,17 @@ und Pad gibt es 1fach, 1,5fach (Spielfeld ab 900 x 560) und 2fach (ab
 | `kullerb.goc` | Klassen, Menüs, Dialoge, Zustand, Nachrichten – **hier anfangen** |
 | `klevel.goh` | die Level als Textbilder – hier lassen sich neue zeichnen |
 | `klogik.goh` | Spielregeln: Aufteilung, Kugel, Pad, Geschenke |
-| `kbild.goh` | Leiste, Tafel und Figuren zeichnen, ohne Flackern |
-| `kstein.goh` | Steine und Pad zeichnen |
-| `kland.goh` | die Landschaft, gemalt mit GEOS-Grafikbefehlen |
+| `kbild.goh` | was sich geändert hat; Leiste und Tafel |
+| `kmal.goh`, `kasm.h` | Bilder im Speicher zusammensetzen |
+| `kstein.goh` | Steine und Pad |
+| `kland.goh` | die Landschaft |
 | `kton.goh` | Klänge |
 | `ksprite.goh` | alle Bilder, erzeugt von `tools/make_sprites.py` |
 | `kicon.goh` | Programmsymbol, erzeugt von `tools/make_icon.py` |
 
 30 Schritte je Sekunde; langsame Rechner lassen Bilder aus, das Spiel bleibt
-gleich schnell. Je Bild werden nur die geänderten Rechtecke erneuert. Alle Texte
+gleich schnell. Die geänderten Rechtecke setzt das Programm im Speicher
+zusammen und zeigt jedes mit einem `GrDrawBitmap`. Alle Texte
 liegen in Ressourcen und lassen sich im ResEdit übersetzen. Kennung `KUBU`,
 Hersteller-ID 16506.
 
@@ -97,10 +99,17 @@ pmake kullerb.geo
 
 ## Geprüft
 
-In FreeGEOS (CI-latest, Dezember 2026) unter DOSBox 0.74: 800 x 600 mit 64K
-Farben, 1024 x 768 und 1280 x 1024 mit 256 Farben, VGA 640 x 480 mit 16 Farben.
-Die Fehlerprüf-Version lief auf dem Fehlerprüf-Kernel; in einer Testkopie ging
-ein Bot dort durch alle zwölf Level. Noch nicht angehört: die Klänge
-(Testrechner ohne Ton).
+In FreeGEOS (CI-latest, Dezember 2026) unter DOSBox und DOSBox-X: 1280 x 1024
+mit 64K und 256 Farben, 1024 x 768 mit 256 Farben, 800 x 600 mit 64K Farben,
+VGA 640 x 480 mit 16 Farben. Bei 50 000 Zyklen und 1280 x 1024 kommen 27 bis 29
+von höchstens 30 Bildern je Sekunde an. Die Fehlerprüf-Version lief auf dem
+Fehlerprüf-Kernel; in einer Testkopie ging ein Bot dort durch die Level. Noch
+nicht angehört: die Klänge (Testrechner ohne Ton).
+
+## Änderungen
+
+- 1.1: Zeichnen neu geschrieben, etwa vierzigmal so schnell (1280 x 1024 bei
+  50 000 Zyklen: vorher nicht einmal ein Bild je Sekunde). Steine und Pad
+  verwenden feste Palettenfarben statt der Farbsuche des Treibers.
 
 2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0
