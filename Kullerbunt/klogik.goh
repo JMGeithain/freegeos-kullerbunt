@@ -1,0 +1,875 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  DATEI:     klogik.goh  -  Spielregeln und Bewegung
+ *
+ *  Step() rechnet 1/30 Sekunde weiter. Nichts hier zeichnet; geaenderte
+ *  Steine bekommen cDirty, geaenderte Teile der Leiste ein Bit in
+ *  sHudDirty, alles andere merkt kbild.goh selbst.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("LogicCode")
+
+/* Zufallszahl 0 .. n-1 */
+static word
+Rnd(word n)
+{
+    sSeed = sSeed * 25173 + 13849;
+    return (word) (((dword) (sSeed >> 1) * n) >> 15);
+}
+
+/* Mitteilung drei Sekunden lang in der Leiste zeigen */
+static void
+ShowMsg(optr text)
+{
+    sMsg = text;
+    sMsgT = 3 * PER_SEC;
+    sHudDirty |= HUD_MSG;
+}
+
+static void
+AddScore(word n)
+{
+    sScore = (sScore > MAX_SCORE - n) ? MAX_SCORE : sScore + n;
+    sHudDirty |= HUD_SCORE;
+}
+
+/* Tafel zeigen oder wegnehmen */
+static void
+SetPanel(Boolean on)
+{
+    sPanel = on;
+    sPanelT = 0;
+    sPanelNew = TRUE;
+}
+
+/***********************************************************************
+ *              Rekord in der GEOS.INI
+ ***********************************************************************/
+
+/* Der Rekord passt nicht in ein word, darum steht er als Datenblock
+ * (vier Bytes) in der GEOS.INI. */
+static void
+ReadRecord(void)
+{
+    dword v = 0;
+    word  size;
+
+    /* FALSE = der Eintrag ist da */
+    if (!InitFileReadDataBuffer(INI_CAT, "Rekord", &v, sizeof(v), &size) &&
+        size == sizeof(v) && v <= MAX_SCORE) sRecord = v;
+}
+static void
+WriteRecord(void)
+{
+    InitFileWriteData(INI_CAT, "Rekord", &sRecord, sizeof(sRecord));
+    InitFileCommit();
+}
+
+/***********************************************************************
+ *              Figuren anlegen
+ ***********************************************************************/
+
+/* Figur an der Stelle x, y (Punkte) neu anlegen; alles andere wird 0.
+ * Was von ihr auf dem Bildschirm steht, bleibt bekannt. */
+static void
+Put(Fig *f, byte type, byte spr, sword x, sword y)
+{
+    f->type = type;
+    f->spr = spr;
+    f->t = 0;
+    f->x = FIX(x);
+    f->y = FIX(y);
+    f->vx = f->vy = f->p = f->q = 0;
+}
+
+static void
+Kill(Fig *f)
+{
+    f->type = T_FREE;
+    f->spr = SP_NONE;
+}
+
+/* Freien Platz suchen. RUECKGABE: NULL = alles belegt */
+static Fig *
+FreeFig(word first, word last)
+{
+    Fig *f;
+    for (f = fig + first; f < fig + last; f++) {
+        if (f->type == T_FREE) return f;
+    }
+    return NULL;
+}
+
+/* Funkelndes Woelkchen, Mitte bei x, y */
+static void
+Puff(sword x, sword y)
+{
+    Fig *f = FreeFig(F_EFFECT, F_ITEM);
+    if (f) Put(f, T_POFF, SP_POF0, x - SPR_W(SP_POF0) / 2, y - SPR_H(SP_POF0) / 2);
+}
+
+/* Drei Splitter in der Farbe des Steins fliegen auseinander */
+static void
+Shards(byte kind, sword x, sword y)
+{
+    word i;
+    Fig *f;
+
+    for (i = 0; i < 3; i++) {
+        f = FreeFig(F_EFFECT, F_ITEM);
+        if (!f) return;
+        Put(f, T_SHARD, (byte) (SP_SH00 + (kind - 1) * 2), x - Z(5), y - Z(5));
+        f->p = f->spr;
+        f->vx = Z((sword) Rnd(117) - 58);
+        f->vy = -Z(24 + Rnd(72));
+    }
+}
+
+/* Ein Geschenk faellt aus dem Stein, Mitte bei x, y. f->p = Art, f->q =
+ * linke Kante in der Mitte des Pendelns */
+static void
+NewItem(sword x, sword y)
+{
+    static const byte odds[16] = {      /* 16 Lose: Herzen sind selten */
+        I_WIDE, I_WIDE, I_WIDE, I_WIDE, I_MULTI, I_MULTI, I_MULTI, I_MULTI,
+        I_SNAIL, I_SNAIL, I_SNAIL, I_HEART, I_STAR, I_STAR, I_STAR, I_STAR
+    };
+    byte n = odds[Rnd(16)];
+    Fig *f = FreeFig(F_ITEM, F_BALL);
+
+    if (!f) return;
+    x -= SPR_W(SP_ITEM0) / 2;
+    if (x < Z(4)) x = Z(4);
+    if (x > W - Z(30)) x = W - Z(30);
+    Put(f, T_ITEM, (byte) (SP_ITEM0 + n), x, y - SPR_H(SP_ITEM0) / 2);
+    f->p = n;
+    f->q = x;
+}
+
+/***********************************************************************
+ *              Aufteilung nach der Fenstergroesse
+ ***********************************************************************/
+
+/* Wolken, Sterne, Blumen, Schmetterlinge und Schriftzug aufstellen */
+static void
+PlaceDecor(void)
+{
+    static const byte cloudPos[3][3] = {    /* x, y in 1/16, Tempo */
+        { 1, 1, 5 }, { 6, 7, 3 }, { 11, 9, 6 }
+    };
+    static const byte flowerX[8] = { 1, 3, 8, 11, 17, 22, 26, 29 }; /* 1/32 */
+    word  i;
+    Fig  *f;
+    sword x;
+
+    for (i = 0; i < 3; i++) {
+        f = &fig[F_CLOUD + i];
+        Put(f, T_CLOUD, SP_CLOUD, (sword) ((dword) W * cloudPos[i][0] / 16),
+            hudH + (sword) ((dword) H * cloudPos[i][1] / 16));
+        f->vx = Z(cloudPos[i][2]);
+    }
+    for (i = 0; i < 6; i++) {               /* Sterne: abends und nachts */
+        f = &fig[F_TWINKLE + i];
+        Kill(f);
+        if (sSky != SKY_EVE && sSky != SKY_NIGHT) continue;
+        Put(f, T_TWINKLE, SP_TWK0, Z(5) + Rnd(W - Z(20)), H / 4 + Rnd(H * 2 / 5));
+        f->p = i * 7;
+    }
+    for (i = 0; i < 8; i++) {
+        f = &fig[F_FLOWER + i];
+        Put(f, T_FLOWER, SP_FLOW00, (sword) ((dword) W * flowerX[i] / 32),
+            H - Z((i & 1) ? 35 : 31));
+        f->p = SP_FLOW00 + (i % 3) * 3;
+        f->q = i;
+    }
+    for (i = 0; i < 2; i++) {               /* nachts schlafen sie */
+        f = &fig[F_FLY + i];
+        Kill(f);
+        if (sSky == SKY_NIGHT) continue;
+        Put(f, T_BUTTERFLY, SP_FLY0, Z(20) + Rnd(W - Z(60)), H - Z(i ? 144 : 110));
+        f->vx = i ? -Z(24) : Z(24);
+        f->p = i * 97;
+        f->q = PIX(f->y);
+    }
+    x = (W - Z(LOGO_W)) / 2;
+    for (i = 0; i < LOGO_N; i++) {
+        f = &fig[F_LOGO + i];
+        Kill(f);
+        if (sMode != M_TITLE) continue;
+        Put(f, T_LOGO, (byte) (SP_LOGO0 + i), x + Z(logoX[i]), 0);
+        f->p = i;
+        f->q = gy + (sword) sRows * sth / 2 - Z(16);
+    }
+}
+
+/* Mauer von vorn aufbauen: alle Steine auf null, dann warten, bis die
+ * Fenstergroesse eine Weile gleich geblieben ist */
+static void
+RestartBuild(void)
+{
+    sBuildT = -SETTLE;
+    sBuilt = FALSE;
+    memset(cGrow, 0, sizeof(cGrow));
+    sHudDirty |= HUD_MSG;
+}
+
+/***********************************************************************
+ *              Layout
+ ***********************************************************************
+ * ZWECK:       Alles nach der Fenstergroesse W x H einteilen: Massstab,
+ *              Steine, Pad, Tempo, Tafel. Kugeln und Pad behalten ihre
+ *              Stelle im Verhaeltnis; die Steine bauen sich neu auf.
+ * AUFGERUFEN:  NewSize, wenn sich die Groesse geaendert hat
+ ***********************************************************************/
+static void
+Layout(void)
+{
+    sword oldW = sLaidW;
+    word  i;
+    word  vh;                   /* Hoehe in Punkten der 1fachen Groesse */
+
+    sLaidW = W;
+    sLaidH = H;
+    sz = (W >= 1200 && H >= 720) ? 4 : (W >= 900 && H >= 560) ? 3 : 2;
+    vh = (word) H * 2 / sz;
+    hudH = Z(24);
+
+    /* 14 Steine ueber die ganze Breite, 9 Reihen in gut 2/5 der Hoehe */
+    stw = W / COLS;
+    gx = (W % COLS) / 2;
+    sth = (H - hudH) / 23;
+    if (sth < Z(13)) sth = Z(13);
+    if (sth > stw * 2 / 3) sth = stw * 2 / 3;
+    gy = hudH + 2 * sth;
+
+    /* Pad: 1/7 der Breite */
+    padBase = W / 7;
+    if (padBase < Z(64)) padBase = Z(64);
+    if (padBase > Z(170)) padBase = Z(170);
+    padTop = H - Z(48);
+    padMaxV = W / 10;
+    padKeyV = W / 26;
+
+    /* Kugel: in etwa 1,8 s einmal durch die Hoehe; Geschenke 3,5 s */
+    sSpeed = vh / 10;
+    sItemV = H / 7;
+
+    if (oldW) {
+        padX = (sword) ((dword) padX * W / oldW);
+        for (i = 0; i < NUM_BALLS; i++) {
+            ball[i].x = (sword) ((sdword) ball[i].x * W / oldW);
+            if (ball[i].x > FIX(W - BR)) ball[i].x = FIX(W - BR);
+            if (ball[i].y > FIX(padTop - Z(60))) ball[i].y = FIX(padTop - Z(60));
+        }
+    } else {
+        padX = (W - padBase) / 2;
+    }
+    padW = padBase;
+    for (i = F_EFFECT; i < F_BALL; i++) Kill(&fig[i]);
+
+    /* Tafel unter den Steinen in der Mitte. Durch 8 teilbar: mit 16
+     * Farben wird in ganzen Bytes kopiert (siehe Blit). */
+    pnl = ((W - Z(PANEL_W)) / 2) & ~7;
+    if (pnl < 0) pnl = 0;
+    pnt = H / 2 + H / 16;
+    if (pnt > padTop - Z(PANEL_H + 12)) pnt = padTop - Z(PANEL_H + 12);
+    if (pnt < hudH) pnt = hudH;
+    pnt &= ~7;
+    pnr = pnl + Z(PANEL_W);
+    pnb = pnt + Z(PANEL_H);
+
+    PlaceDecor();
+    RestartBuild();
+    BufFree();                  /* die Landschaft neu malen */
+    sFull = TRUE;
+}
+
+/***********************************************************************
+ *              Spielablauf
+ ***********************************************************************/
+
+/* Richtung d (0 = links flach .. 32 = rechts flach) */
+static void
+SetDir(Ball *b, word d)
+{
+    b->vx = Z(dirTab[d][0]);
+    b->vy = Z(dirTab[d][1]);
+}
+
+/* Steine des Levels holen; sie sind noch unsichtbar */
+static void
+LoadLevel(void)
+{
+    word        n = sLevel % NUM_LEVELS, i, c;
+    const char *p = levTab[n];
+
+    sSky = (byte) (n % NUM_SKY);
+    sRows = levRows[n];
+    sLeft = 0;
+    memset(cType, 0, sizeof(cType));
+    memset(cFx, 0, sizeof(cFx));
+    memset(cLook, 1, sizeof(cLook));
+    for (i = 0; i < sRows * COLS; i++) {
+        c = p[i];
+        if (c == '.') continue;
+        cType[i] = (byte) (c == 'S' ? K_SILVER : c == 'G' ? K_GIFT : c - '0');
+        cHits[i] = (c == 'S') ? 2 : 1;
+        sLeft++;
+    }
+    sWideT = sSnailT = sCombo = sClearT = 0;
+    sSad = sSquash = 0;
+    for (i = F_EFFECT; i < F_BALL; i++) Kill(&fig[i]);
+    RestartBuild();
+}
+
+/* Eine Kugel aufs Pad legen, die anderen weg */
+static void
+PutOnPad(void)
+{
+    word i;
+    for (i = 0; i < NUM_BALLS; i++) ball[i].st = B_FREE;
+    ball[0].st = B_ONPAD;
+}
+
+/* Level sLevel beginnen: neuer Himmel, die Steine bauen sich auf */
+static void
+StartLevel(void)
+{
+    LoadLevel();
+    PutOnPad();
+    sMode = M_READY;
+    PlaceDecor();
+    BufFree();
+    SetPanel(FALSE);
+    sFull = TRUE;
+    Snd(SND_START);
+}
+
+static void
+NewGame(void)
+{
+    sLives = START_LIVES;
+    sScore = 0;
+    sLevel = 0;
+    sFaster = 0;
+    sNewRecord = FALSE;
+    sMsgT = 0;
+    StartLevel();
+}
+
+static void
+NextLevel(void)
+{
+    sLevel++;
+    if (sFaster < MAX_FASTER) sFaster++;
+    StartLevel();
+}
+
+/* Kugel los; erst muss die Mauer stehen */
+static void
+Launch(void)
+{
+    if (!sBuilt) return;
+    sMode = M_PLAY;
+    ball[0].st = B_FLY;
+    SetDir(&ball[0], (sClock & 1) ? 19 : 13);   /* leicht schraeg */
+    sCombo = 0;
+    sHudDirty |= HUD_MSG;
+    Snd(SND_HOP);
+}
+
+static void
+TogglePause(void)
+{
+    if (sMode == M_PAUSE) {
+        sMode = sOldMode;
+        SetPanel(FALSE);
+    } else if (sMode == M_READY || sMode == M_PLAY) {
+        sOldMode = sMode;
+        sMode = M_PAUSE;
+        sKeyDir = 0;
+        SetPanel(TRUE);
+    }
+    sHudDirty |= HUD_MSG;
+}
+
+/* Klick, Leertaste, Eingabe: je nach Zustand weiter. Eine neue Tafel
+ * bleibt mindestens eine Drittelsekunde stehen. */
+static void
+GoOn(void)
+{
+    switch (sMode) {
+    case M_TITLE: NewGame(); break;
+    case M_READY: Launch(); break;
+    case M_PAUSE: TogglePause(); break;
+    case M_CLEAR: if (sPanel && sPanelT > 10) NextLevel(); break;
+    case M_OVER:  if (sPanelT > 10) NewGame(); break;
+    }
+}
+
+/* Neuer Rekord? Dann merken und gleich in die GEOS.INI schreiben */
+static void
+CheckRecord(void)
+{
+    sNewRecord = (sScore > sRecord);
+    if (!sNewRecord) return;
+    sRecord = sScore;
+    WriteRecord();
+    sHudDirty |= HUD_MSG;
+}
+
+static void
+LevelWon(void)
+{
+    sMode = M_CLEAR;
+    sClearT = 0;
+    AddScore(250);
+    CheckRecord();
+    Snd(SND_WIN);
+}
+
+/* Die letzte Kugel ist ins Gras gefallen */
+static void
+BallLost(void)
+{
+    word i;
+
+    sSad = 40;
+    sWideT = sSnailT = sCombo = 0;
+    for (i = F_ITEM; i < F_BALL; i++) Kill(&fig[i]);
+    sLives--;
+    sHudDirty |= HUD_LIVES | HUD_MSG;
+    if (sLives) {
+        PutOnPad();
+        sMode = M_READY;
+        Snd(SND_LOST);
+    } else {
+        sMode = M_OVER;
+        CheckRecord();
+        SetPanel(TRUE);
+        Snd(SND_OVER);
+    }
+}
+
+/***********************************************************************
+ *              Kugel und Steine
+ ***********************************************************************/
+
+/* Stein i (Mitte bei x, y) wird getroffen */
+static void
+HitBrick(word i, sword x, sword y)
+{
+    byte kind = cType[i];
+
+    cDirty[i] = 1;
+    if (--cHits[i]) {                   /* Silber: erst aufwachen */
+        cFx[i] = 4;
+        Snd(SND_CLINK);
+        return;
+    }
+    cType[i] = 0;
+    sLeft--;
+    if (sCombo < MAX_COMBO) sCombo++;
+    AddScore(5 + 5 * sCombo);           /* 10, 15, 20 ... je Serie */
+    Puff(x, y);
+    Shards(kind, x, y);
+    Snd(SND_BRICK + (sCombo < NUM_TONES ? sCombo : NUM_TONES) - 1);
+    if (kind == K_GIFT || Rnd(9) == 0) NewItem(x, y);
+}
+
+/* Kugel an der Stelle fx, fy (1/16 Punkt): jeder beruehrte Stein bekommt
+ * einen Treffer. RUECKGABE: TRUE = es war einer da */
+static Boolean
+HitTest(sword fx, sword fy)
+{
+    sword   x = PIX(fx) - gx, y = PIX(fy) - gy, n = BR - 1;
+    sword   c, c0, c1, r, r1;
+    word    i;
+    Boolean hit = FALSE;
+
+    if (y + n < 0 || y - n >= (sword) sRows * sth || x + n < 0) return FALSE;
+    c0 = (x - n < 0) ? 0 : (x - n) / stw;
+    c1 = (x + n) / stw;
+    if (c1 >= COLS) c1 = COLS - 1;
+    r = (y - n < 0) ? 0 : (y - n) / sth;
+    r1 = (y + n) / sth;
+    if (r1 >= (sword) sRows) r1 = sRows - 1;
+    for (; r <= r1; r++) {
+        for (c = c0; c <= c1; c++) {
+            i = (word) r * COLS + (word) c;
+            if (!cType[i]) continue;
+            hit = TRUE;
+            HitBrick(i, gx + c * stw + stw / 2, gy + r * sth + sth / 2);
+        }
+    }
+    return hit;
+}
+
+/* Ein Teilschritt der Kugel (3 Punkte, 1fach): erst waagerecht, dann
+ * senkrecht, dann das Pad pruefen */
+static void
+MoveBall(Ball *b)
+{
+    sword x = b->x + b->vx, y;
+    word  d;
+
+    if (x < FIX(BR) || x > FIX(W - BR)) {
+        b->vx = -b->vx;
+        SndSoft(SND_WALL);
+    } else if (HitTest(x, b->y)) b->vx = -b->vx;
+    else b->x = x;
+
+    y = b->y + b->vy;
+    if (y < FIX(hudH + BR)) {
+        b->vy = -b->vy;
+        SndSoft(SND_WALL);
+    } else if (HitTest(b->x, y)) b->vy = -b->vy;
+    else b->y = y;
+
+    if (b->vy <= 0) return;
+    y = PIX(b->y);
+    if (y + BR < padTop) return;
+    if (y <= padTop + Z(10)) {
+        /* Trifft sie das Pad? Je weiter aussen, desto schraeger. */
+        x = PIX(b->x) - padX + Z(5);
+        if (x < 0 || x > padW + Z(10)) return;
+        d = (word) ((dword) x * NUM_DIR / (padW + Z(10) + 1));
+        SetDir(b, d < NUM_DIR ? d : NUM_DIR - 1);
+        b->y = FIX(padTop - BR);
+        sCombo = 0;
+        sSquash = 4;
+        Snd(SND_HOP);
+    } else if (y > H + BR) b->st = B_FREE;      /* ins Gras gefallen */
+}
+
+/* Kugeln bewegen. sSpeed zaehlt Teilschritte in 1/16. */
+static void
+StepPlay(void)
+{
+    word v = sSpeed, n, i, inAir;
+
+    if (sSnailT) sSnailT--;
+    if (!sBuilt) return;                /* nach neuer Fenstergroesse */
+    if (sTempo == TEMPO_SLOW) v -= v / 4;
+    if (sTempo == TEMPO_FAST) v += v / 4;
+    v += (word) ((dword) v * sFaster / 32);
+    if (sSnailT) v = v * 5 / 8;
+    v += sSubStep;
+    sSubStep = v & 15;
+    for (n = v / 16; n; n--) {
+        inAir = 0;
+        for (i = 0; i < NUM_BALLS; i++) {
+            if (ball[i].st != B_FLY) continue;
+            MoveBall(&ball[i]);
+            if (ball[i].st == B_FLY) inAir++;
+        }
+        if (!sLeft) {
+            LevelWon();
+            return;
+        }
+        if (!inAir) {
+            BallLost();
+            return;
+        }
+    }
+}
+
+/* Level geschafft: Kugeln schweben davon, es funkelt, dann die Tafel */
+static void
+StepClear(void)
+{
+    word i;
+
+    for (i = 0; i < NUM_BALLS; i++) {
+        if (ball[i].st != B_FLY) continue;
+        ball[i].y -= Z(76);
+        if (ball[i].y < FIX(hudH + Z(10))) ball[i].st = B_FREE;
+    }
+    sClearT++;
+    if (sClearT % 6 == 0 && sClearT < 90) {
+        Puff(Z(30) + Rnd(W - Z(60)), hudH + Z(30) + Rnd(H / 2));
+    }
+    if (sClearT == 42) SetPanel(TRUE);
+}
+
+/***********************************************************************
+ *              Steine: Aufbau und Gesichter
+ ***********************************************************************/
+
+/* Die Steine wachsen in einer Welle von links unten nach rechts oben */
+static void
+StepBuild(void)
+{
+    word  r, c, i;
+    sword g;
+
+    if (sBuilt) return;
+    if (++sBuildT < 0) return;
+    if (sBuildT % 4 == 0 && sMode != M_TITLE) {     /* dazu eine Tonleiter */
+        g = sBuildT / 4;
+        Snd(SND_BRICK + (g < NUM_TONES ? g : NUM_TONES - 1));
+    }
+    sBuilt = TRUE;
+    for (r = 0, i = 0; r < sRows; r++) {
+        for (c = 0; c < COLS; c++, i++) {
+            if (!cType[i]) continue;
+            g = sBuildT - 3 * (sword) (sRows - 1 - r) - 2 * (sword) c;
+            if (g < 0) g = 0;
+            if (g >= FULL_GROWN) g = FULL_GROWN;
+            else sBuilt = FALSE;
+            if (g == cGrow[i]) continue;
+            cGrow[i] = (byte) g;
+            cDirty[i] = 1;
+        }
+    }
+    if (sBuilt) sHudDirty |= HUD_MSG;               /* jetzt darf es losgehen */
+}
+
+/* Gesichter: blinzeln und der Kugel nachschauen. Je Schritt nur acht
+ * Steine, damit auch langsame Rechner mitkommen. */
+static void
+StepFaces(void)
+{
+    word  i, k;
+    sword d;
+    byte  look;
+
+    for (i = 0; i < NUM_CELLS; i++) {
+        if (cFx[i] && --cFx[i] == 0) cDirty[i] = 1;
+    }
+    if (!sBuilt) return;
+    if (sClock % 7 == 0) {
+        i = Rnd(sRows * COLS);
+        if (cType[i]) {
+            cFx[i] = 4;
+            cDirty[i] = 1;
+        }
+    }
+    for (k = 0; k < 8; k++) {
+        if (++sGaze >= sRows * COLS) sGaze = 0;
+        if (!cType[sGaze]) continue;
+        d = PIX(ball[0].x) - (gx + (sword) (sGaze % COLS) * stw + stw / 2);
+        look = (d < -Z(30)) ? 0 : (d > Z(30)) ? 2 : 1;
+        if (look == cLook[sGaze]) continue;
+        cLook[sGaze] = look;
+        cDirty[sGaze] = 1;
+    }
+}
+
+/***********************************************************************
+ *              Pad
+ ***********************************************************************/
+
+/* Zur Maus oder in Richtung der gedrueckten Pfeiltaste */
+static void
+StepPad(void)
+{
+    sword want = padBase, d;
+
+    /* Breite waechst und schrumpft weich, die Mitte bleibt */
+    if (sWideT) {
+        sWideT--;
+        want += want / 2;
+    }
+    if (padW < want) {
+        padW += Z(2);
+        padX -= Z(1);
+        if (padW > want) padW = want;
+    } else if (padW > want) {
+        padW -= Z(2);
+        padX += Z(1);
+        if (padW < want) padW = want;
+    }
+
+    d = 0;
+    if (sMouse) {
+        d = sMouseX - padW / 2 - padX;
+        if (d > padMaxV) d = padMaxV;
+        if (d < -padMaxV) d = -padMaxV;
+    } else if (sKeyDir && sKeyT) {
+        sKeyT--;
+        if (sKeyV < padKeyV) sKeyV += Z(3);     /* Anlauf: erst fein */
+        d = (sKeyDir > 0) ? sKeyV : -sKeyV;
+    } else {
+        sKeyDir = 0;
+        sKeyV = padKeyV / 3;
+    }
+    padX += d;
+    if (padX > W - padW) padX = W - padW;
+    if (padX < 0) padX = 0;
+
+    if (ball[0].st == B_ONPAD) {                /* rechts neben dem Gesicht */
+        ball[0].x = FIX(padX + padW * 3 / 4);
+        ball[0].y = FIX(padTop - BR);
+    }
+}
+
+/***********************************************************************
+ *              Figuren bewegen
+ ***********************************************************************/
+
+/* Zwei Kugeln mehr, von der ersten aus: eine nach links, eine nach rechts */
+static void
+MoreBalls(void)
+{
+    word i, n, d = 7;
+
+    for (n = 0; n < NUM_BALLS && ball[n].st != B_FLY; n++) ;
+    if (n == NUM_BALLS) return;
+    for (i = 0; i < NUM_BALLS && d <= 25; i++) {
+        if (ball[i].st != B_FREE) continue;
+        ball[i].x = ball[n].x;
+        ball[i].y = ball[n].y;
+        ball[i].st = B_FLY;
+        SetDir(&ball[i], d);
+        d += 18;
+    }
+}
+
+/* Das Pad hat ein Geschenk gefangen */
+static void
+Catch(word n)
+{
+    static const optr text[NUM_ITEMS] = {
+        @StrBreit, @StrDrei, @StrSchnecke, @StrHerz, @StrStern
+    };
+
+    sSquash = 4;
+    Snd(SND_ITEM);
+    AddScore(50);
+    /* geht es gerade nicht, gibt es stattdessen Punkte */
+    if ((n == I_HEART && sLives >= MAX_LIVES) || (n == I_MULTI && sMode != M_PLAY)) {
+        n = I_STAR;
+    }
+    ShowMsg(text[n]);
+    switch (n) {
+    case I_WIDE:  sWideT = 20 * PER_SEC; break;
+    case I_MULTI: MoreBalls(); break;
+    case I_SNAIL: sSnailT = 12 * PER_SEC; break;
+    case I_HEART: sLives++; sHudDirty |= HUD_LIVES; break;
+    case I_STAR:  AddScore(250); break;
+    }
+}
+
+/* Geschenk: sinkt und pendelt dabei */
+static void
+StepItem(Fig *f)
+{
+    sword x, y;
+
+    if (sMode != M_PLAY && sMode != M_READY) {
+        Kill(f);
+        return;
+    }
+    f->y += sItemV;
+    x = f->q + Z(SIN(f->t * 5)) / 16;
+    f->x = FIX(x);
+    y = PIX(f->y);
+    if (y >= H) {
+        Kill(f);
+        return;
+    }
+    if (y + SPR_H(SP_ITEM0) < padTop + Z(2) || y > padTop + Z(14)) return;
+    if (x + SPR_W(SP_ITEM0) - Z(4) < padX || x + Z(4) > padX + padW) return;
+    Catch(f->p);
+    Kill(f);
+}
+
+/* Alle Figuren einen Schritt weiter, je nach Art */
+static void
+StepFigures(void)
+{
+    static const byte twk[16] = { 0, 1, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const byte sway[4] = { 0, 1, 0, 2 };
+    Fig  *f;
+    sword s;
+
+    for (f = fig; f < fig + NUM_FIG; f++) {
+        f->t++;
+        switch (f->type) {
+        case T_CLOUD:                   /* rechts hinaus, links herein */
+            f->x += f->vx;
+            if (PIX(f->x) >= W) f->x = -FIX(SPR_W(SP_CLOUD));
+            break;
+        case T_TWINKLE:
+            f->spr = SP_TWK0 + twk[(sClock / 4 + f->p) & 15];
+            break;
+        case T_FLOWER:                  /* wiegt sich im Wind */
+            f->spr = (byte) (f->p + sway[(sClock / 14 + f->q) & 3]);
+            break;
+        case T_BUTTERFLY:
+            f->x += f->vx;
+            if (f->x < FIX(Z(10)) && f->vx < 0) f->vx = -f->vx;
+            if (f->x > FIX(W - Z(40)) && f->vx > 0) f->vx = -f->vx;
+            f->y = FIX(f->q) + Z(SIN(sClock * 5 + f->p) * 4);
+            f->spr = SP_FLY0 + ((f->t / 4) & 1);
+            break;
+        case T_POFF:                    /* vier Bilder, dann weg */
+            if (f->t >= 10) Kill(f);
+            else f->spr = SP_POF0 + f->t / 3;
+            break;
+        case T_SHARD:
+            f->x += f->vx;
+            f->y += f->vy;
+            f->vy += Z(9);              /* Schwerkraft */
+            f->spr = (byte) (f->p + ((f->t / 3) & 1));
+            if (f->t >= 25 || f->x < 0) Kill(f);
+            break;
+        case T_ITEM:
+            StepItem(f);
+            break;
+        case T_LOGO:                    /* huepft in einer Welle */
+            s = SIN(sClock * 5 - f->p * 20);
+            f->y = FIX(f->q) + (s < 0 ? Z(s * 2) : 0);
+            break;
+        }
+    }
+}
+
+/* Kugeln als Figuren zeigen; Kuller rollt, das Bild haengt am Ort */
+static void
+ShowBalls(void)
+{
+    word i;
+    Fig *f;
+
+    for (i = 0; i < NUM_BALLS; i++) {
+        f = &fig[F_BALL + i];
+        if (ball[i].st == B_FREE) {
+            Kill(f);
+            continue;
+        }
+        f->type = T_BALL;
+        f->x = ball[i].x - FIX(SPR_W(SP_BALL0) / 2);
+        f->y = ball[i].y - FIX(SPR_H(SP_BALL0) / 2);
+        f->spr = (byte) (SP_BALL0 + ((PIX(ball[i].x) / Z(5)) & 7));
+    }
+}
+
+/***********************************************************************
+ *              Step
+ ***********************************************************************
+ * ZWECK:       Das Spiel um 1/30 Sekunde weiterrechnen.
+ * AUFGERUFEN:  MSG_KF_TICK, nicht in der Pause
+ ***********************************************************************/
+static void
+Step(void)
+{
+    sClock++;
+    if (sPanelT < 1000) sPanelT++;
+    if (sQuiet) sQuiet--;
+    if (sSad) sSad--;
+    if (sSquash) sSquash--;
+    if (sMsgT && --sMsgT == 0) sHudDirty |= HUD_MSG;
+    StepFigures();
+    StepBuild();
+    StepFaces();
+    StepPad();
+    if (sMode == M_PLAY) StepPlay();
+    else if (sMode == M_CLEAR) StepClear();
+    ShowBalls();
+}
+
+#pragma code_seg()

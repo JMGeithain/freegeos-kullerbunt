@@ -1,0 +1,41 @@
+KULLERBUNT HILFE  (Vorschlag, Text fr GeoWrite; Kontext "TOC")
+
+WORUM GEHT ES?
+Kuller, die kleine gelbe Kugel, hpft gern. Halte sie mit dem Pad Hopsa in
+der Luft und r„ume alle bunten Steine ab. F„llt die letzte Kugel ins Gras,
+kostet das ein Herz.
+
+BEDIENUNG
+Maus bewegen: Das Pad kommt zum Zeiger.
+Pfeil links und rechts: Das Pad l„uft, solange die Taste gedrckt ist.
+Klick, Leertaste oder Eingabe: Kuller hpft los; auf einer Tafel geht es
+weiter.
+P oder Esc: Pause. N oder F2: neues Spiel. T: T”ne ein oder aus. V: volle
+Fenstergr”áe.
+Trifft Kuller das Pad weit auáen, fliegt sie schr„ger. So kannst du zielen.
+
+STEINE
+Bunter Stein: verschwindet beim ersten Treffer.
+Silberstein: schl„ft. Der erste Treffer weckt ihn, der zweite r„umt ihn ab.
+Geschenkstein (violett mit gelbem Band): l„sst immer etwas fallen.
+Auch andere Steine lassen ab und zu etwas fallen. Fang es mit dem Pad!
+
+GESCHENKE
+Grn: Das Pad wird eine Weile breiter.
+Blau: zwei Kugeln mehr. Ein Herz kostet es erst, wenn alle weg sind.
+Trkis, die Schnecke: Kuller fliegt eine Weile langsamer.
+Weiá mit Herz: ein Herz mehr, h”chstens fnf.
+Violett mit Stern: Punkte.
+
+PUNKTE UND LEVEL
+Jeder Stein, den Kuller trifft, ohne zwischendurch auf dem Pad zu landen,
+z„hlt mehr als der davor. Es gibt zw”lf Level. Danach beginnt es von vorn.
+Kuller fliegt mit jedem Level etwas schneller.
+
+FENSTER
+Das Spiel ”ffnet sich in voller Gr”áe und passt sich jedem Fenster an. Die
+Steine warten, bis die Gr”áe feststeht, und bauen sich dann auf.
+
+OPTIONEN
+T”ne, Tempo (gemtlich, normal, flott), 16 oder viele Farben, Rekord
+l”schen. "16 Farben" ist fr VGA gedacht.

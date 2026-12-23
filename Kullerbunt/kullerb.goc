@@ -1,0 +1,1062 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  DATEI:     kullerb.goc  -  Hauptdatei: Klassen, Oberflaeche, Nachrichten
+ *
+ *  Kuller, eine kleine gelbe Kugel, huepft vom Pad "Hopsa" und raeumt
+ *  bunte Steine ab, die ihr hinterherschauen. Breakout-Spiel mit zwoelf
+ *  Leveln, das sich jeder Fenstergroesse anpasst.
+ *
+ *  FreeGEOS-Fassung von Kullerbunt fuer GeoWorks 1.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+/* So liest sich das Programm:
+ *   kullerb.goc   diese Datei: Klassen, Menues, Dialoge, globaler Zustand,
+ *                 ganz unten die Nachrichten (@method)
+ *   klevel.goh    die zwoelf Level als Textbilder
+ *   klogik.goh    die Spielregeln: Aufteilung, Kugel, Pad, Geschenke
+ *   kbild.goh     Leiste, Tafel und Figuren zeichnen, ohne Flackern
+ *   kstein.goh    Steine und Pad zeichnen
+ *   kland.goh     die Landschaft, gemalt mit GEOS-Grafikbefehlen
+ *   kton.goh      die Klaenge
+ *   ksprite.goh   alle Bilder (erzeugt, nicht lesen)
+ *   kicon.goh, klogo.goh   Programmsymbol und Logo
+ *
+ * Ablauf: Ein Zeitgeber schickt dem Spielfeld KField 30-mal je Sekunde
+ * MSG_KF_TICK. Dort rechnet Step() (klogik.goh) alles einen Schritt
+ * weiter, danach zeichnet DrawChanges() (kbild.goh) nur die Stellen neu,
+ * an denen sich etwas geaendert hat. Maus, Tasten und Menues aendern nur
+ * den Zustand; zu sehen ist es beim naechsten Tick.
+ *
+ * Groesse: Das Spielfeld W x H ist immer so gross wie die Ansicht. Aendert
+ * sie sich, teilt Layout() alles neu ein. Die Steine warten, bis die Groesse
+ * feststeht (SETTLE), und bauen sich dann auf. Bilder, Schrift und
+ * Abstaende gibt es 1fach, 1,5fach und 2fach; Z(v) rechnet um.
+ */
+
+@include <stdapp.goh>
+@include <Objects/helpCC.goh>
+#include <timer.h>
+#include <string.h>
+#include <input.h>
+#include <initfile.h>
+#include <sound.h>
+#include <vm.h>
+#include <file.h>
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+#define HELP_FILE   "Kullerbunt Hilfe"      /* USERDATA\HELP */
+#define INI_CAT     "Kullerbunt"            /* Abschnitt in GEOS.INI */
+
+#define MIN_W       400         /* kleinstes Spielfeld */
+#define MIN_H       280
+#define MAX_W       2000        /* groesstes: 16 * W muss in ein sword passen */
+#define MAX_H       1900
+#define PANEL_W     320         /* Tafel (Titel, Pause ...), 1fach */
+#define PANEL_H     128
+
+/* Zeit: ein Schritt dauert 2 Ticks der GEOS-Uhr (60 je Sekunde) */
+#define STEP_TICKS  2
+#define PER_SEC     30
+#define MAX_CATCHUP 5           /* langsamer Rechner: so viele Schritte je
+                                 * Bild nachholen, darueber laeuft es langsamer */
+
+/* Spielregeln */
+#define COLS        14          /* Steine nebeneinander */
+#define MAX_ROWS    9
+#define NUM_CELLS   (COLS * MAX_ROWS)
+#define START_LIVES 3
+#define MAX_LIVES   5
+#define NUM_BALLS   6
+#define MAX_SCORE   999999L
+#define MAX_COMBO   18          /* laengste Serie, die mehr Punkte bringt */
+#define MAX_FASTER  8           /* so viele Level lang wird es schneller */
+#define SETTLE      8           /* Schritte, die die Groesse gleich bleiben muss */
+#define FULL_GROWN  6           /* cGrow: der Stein ist fertig */
+
+/* Steine (cType): 0 = leer, 1-7 = Farben */
+#define K_ORANGE    2
+#define K_SILVER    8           /* braucht zwei Treffer */
+#define K_GIFT      9           /* laesst immer etwas fallen */
+#define NUM_KINDS   9
+
+/* Geschenke, Reihenfolge wie die Bilder SP_ITEM0 ... */
+#define I_WIDE      0
+#define I_MULTI     1
+#define I_SNAIL     2
+#define I_HEART     3
+#define I_STAR      4
+#define NUM_ITEMS   5
+
+/* Spielzustand (sMode) */
+#define M_TITLE     0           /* Titeltafel */
+#define M_READY     1           /* Kugel liegt auf dem Pad */
+#define M_PLAY      2
+#define M_PAUSE     3
+#define M_CLEAR     4           /* Level geschafft */
+#define M_OVER      5           /* kein Herz mehr */
+#define NUM_MODES   6
+
+/* Tageszeiten (sSky) */
+#define SKY_DAY     0
+#define SKY_EVE     1
+#define SKY_NIGHT   2
+#define SKY_MORN    3
+#define NUM_SKY     4
+
+/* Optionen: Bits von KOptList und sOpts */
+#define OPT_SOUND   1
+
+/* Tempo: Kennungen von KTempoList */
+#define TEMPO_SLOW  0
+#define TEMPO_NORM  1
+#define TEMPO_FAST  2
+
+/* Farben: Kennungen von KColorList; auch erster Index von sprTab */
+#define COL_16      0
+#define COL_RGB     1
+
+/* Klaenge, Index in sndTab (kton.goh) */
+#define SND_HOP     0
+#define SND_WALL    1
+#define SND_CLINK   2
+#define SND_ITEM    3
+#define SND_START   4
+#define SND_WIN     5
+#define SND_LOST    6
+#define SND_OVER    7
+#define SND_BRICK   8           /* ab hier die Tonleiter der Steine */
+#define NUM_TONES   10
+#define NUM_SND     (SND_BRICK + NUM_TONES)
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+/* Prozess: Start, Ende und die Klaenge */
+@class KProcessClass, GenProcessClass;
+    @message void MSG_KP_SOUND(word snd);   /* Klang SND_... spielen */
+@endc;
+
+/* Programm-Objekt: merkt, wenn ein anderes Programm nach vorn kommt */
+@class KApplicationClass, GenApplicationClass;
+@endc;
+
+/* Inhalt der Ansicht: meldet neue Groessen, gibt Tasten an das Spielfeld */
+@class KContentClass, VisContentClass;
+@endc;
+
+/* Das Spielfeld. Alle Menuepunkte schicken ihre Nachricht hierher;
+ * Handler ganz unten in dieser Datei. */
+@class KFieldClass, VisClass;
+    @message void MSG_KF_TICK();            /* vom Zeitgeber */
+    @message Boolean MSG_KF_KEY(word character, word flags);
+    @message void MSG_KF_NEW();             /* neues Spiel */
+    @message void MSG_KF_PAUSE();           /* Pause / weiter */
+    @message void MSG_KF_FULLSCREEN();      /* volle Fenstergroesse ein/aus */
+    @message void MSG_KF_CLEAR_RECORD();    /* Rekord loeschen */
+    @message void MSG_KF_APP_LEFT();        /* anderes Programm ist vorn */
+    @message void MSG_KF_ABOUT();           /* Info-Fenster oeffnen */
+    @message void MSG_KF_ASK_CLEAR();       /* Rueckfrage: Rekord loeschen? */
+    @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_KF_SET_OPTIONS;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_KF_SET_TEMPO;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_KF_SET_COLORS;
+@endc;
+
+/* neverSaved: Der Prozess-Zustand wird nicht in eine Datei gesichert */
+@classdecl KProcessClass, neverSaved;
+@classdecl KApplicationClass;
+@classdecl KContentClass;
+@classdecl KFieldClass;
+
+/***********************************************************************
+ *              Programm, Symbol, Texte
+ ***********************************************************************/
+
+@start AppResource;
+
+@object KApplicationClass KApp = {
+    GI_visMoniker = list { @KTextMoniker, @KLargeIconMoniker,
+                           @KSmallIconMoniker, @KTinyIconMoniker,
+                           @KMiniIconMoniker };
+    GI_comp = @KPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @KPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker KTextMoniker = "Kullerbunt";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+@include "kicon.goh"
+@include "klogo.goh"
+@end ICONRESOURCE;
+
+/* Alle Texte im Spielfeld - im ResEdit uebersetzbar. Umlaute im
+ * GEOS-Zeichensatz als Oktalzahl: \212 = ae, \232 = oe, \237 = ue. */
+@start StringsUI, data;
+
+/* Anzeigeleiste */
+@chunk char StrLevel[]     = "Level";
+@chunk char StrPunkte[]    = "Punkte";
+@chunk char StrRekord[]    = "Rekord ";
+@chunk char StrLos[]       = "Klick oder Leertaste: los!";
+/* Mitteilungen beim Fangen eines Geschenks */
+@chunk char StrBreit[]     = "Breites Pad!";
+@chunk char StrDrei[]      = "Zwei Kugeln mehr!";
+@chunk char StrSchnecke[]  = "Schneckentempo!";
+@chunk char StrHerz[]      = "Ein Herz dazu!";
+@chunk char StrStern[]     = "Sternenpunkte!";
+/* Titeltafel */
+@chunk char StrTitel1[]    = "Halte Kuller in der Luft!";
+@chunk char StrTitel2[]    = "Maus oder Pfeiltasten bewegen das Pad.";
+@chunk char StrTitel3[]    = "Klick oder Leertaste: Spiel beginnen";
+@chunk char StrG0[]        = "breiter";
+@chunk char StrG1[]        = "2 Kugeln";
+@chunk char StrG2[]        = "langsam";
+@chunk char StrG3[]        = "1 Herz";
+@chunk char StrG4[]        = "Punkte";
+/* Pause */
+@chunk char StrPause[]     = "Kleine Pause";
+@chunk char StrPause2[]    = "Kuller schnappt nach Luft.";
+@chunk char StrPause3[]    = "Klick oder P: weiter";
+/* Level geschafft, Spielende */
+@chunk char StrGeschafft[] = "Super, alles abger\212umt!";
+@chunk char StrEnde[]      = "Kuller macht ein Nickerchen";
+@chunk char StrPunkteZ[]   = "Punkte: ";
+@chunk char StrNeuRekord[] = "Neuer Rekord!";
+@chunk char StrNaechstes[] = "Klick: n\212chstes Level";
+@chunk char StrNochmal[]   = "Klick: noch einmal spielen";
+/* Namen der Level, Reihenfolge wie in klevel.goh */
+@chunk char StrLev0[]      = "Regenbogen";
+@chunk char StrLev1[]      = "Herz";
+@chunk char StrLev2[]      = "Smiley";
+@chunk char StrLev3[]      = "Schmetterling";
+@chunk char StrLev4[]      = "Fisch";
+@chunk char StrLev5[]      = "Blumenwiese";
+@chunk char StrLev6[]      = "Burg";
+@chunk char StrLev7[]      = "Schachbrett";
+@chunk char StrLev8[]      = "Segelboot";
+@chunk char StrLev9[]      = "Raupe";
+@chunk char StrLev10[]     = "Rakete";
+@chunk char StrLev11[]     = "Feuerwerk";
+
+@end StringsUI;
+
+/* Bilder samt Nummern SP_... und den Tabellen sprTab und sprSize */
+@include "ksprite.goh"
+
+/***********************************************************************
+ *              Hauptfenster
+ ***********************************************************************/
+
+@start Interface;
+
+/* Laesst sich in der Groesse aendern und oeffnet sich maximiert (siehe
+ * MSG_GEN_PROCESS_OPEN_APPLICATION) */
+@object GenPrimaryClass KPrimary = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @KFileMenu, @KGameMenu, @KOptMenu, @KView,
+              @KAboutDialog, @KClearDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
+
+@object GenInteractionClass KFileMenu = {
+    GI_comp = @KInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+@object GenTriggerClass KInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber Kullerbunt";
+    GTI_destination = @KField;  GTI_actionMsg = MSG_KF_ABOUT;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Info-Fenster wie bei Rechner, Metronom und Wichtelwurf */
+@object GenInteractionClass KAboutDialog = {
+    GI_visMoniker = "Info \237ber Kullerbunt";
+    GI_comp = @KAboutLine1, @KAboutLine2, @KAboutLogoGlyph,
+              @KAboutLine4, @KAboutLine5, @KAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+    HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
+}
+@object GenGlyphClass KAboutLine1 = { GI_visMoniker = "Kullerbunt"; }
+@object GenGlyphClass KAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass KAboutLogoGlyph = { GI_visMoniker = list { @KAboutLogo }; }
+@object GenGlyphClass KAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
+@object GenGlyphClass KAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
+/* VMO_CANCEL: auch Esc schliesst das Fenster */
+@object GenTriggerClass KAboutOK = {
+    GI_visMoniker = @VMO_CANCEL, "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Spiel ---------- */
+
+@object GenInteractionClass KGameMenu = {
+    GI_visMoniker = 'S', "Spiel";
+    GI_comp = @KNewTrigger, @KPauseTrigger, @KFullTrigger;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass KNewTrigger = {
+    GI_visMoniker = 'N', "Neues Spiel (N)";
+    GTI_destination = @KField;  GTI_actionMsg = MSG_KF_NEW;
+}
+@object GenTriggerClass KPauseTrigger = {
+    GI_visMoniker = 'P', "Pause / Weiter (P)";
+    GTI_destination = @KField;  GTI_actionMsg = MSG_KF_PAUSE;
+}
+@object GenTriggerClass KFullTrigger = {
+    GI_visMoniker = 'V', "Volle Fenstergr\232\247e ein/aus (V)";
+    GTI_destination = @KField;  GTI_actionMsg = MSG_KF_FULLSCREEN;
+}
+
+/* ---------- Optionen ---------- */
+
+@object GenInteractionClass KOptMenu = {
+    GI_visMoniker = 'O', "Optionen";
+    GI_comp = @KOptList, @KTempoGroup, @KColorGroup, @KClearTrigger;
+    GII_visibility = GIV_POPUP;
+}
+@object GenBooleanGroupClass KOptList = {
+    GI_comp = @KOptSound;
+    GBGI_selectedBooleans = OPT_SOUND;
+    GBGI_destination = @KField;
+    GBGI_applyMsg = MSG_KF_SET_OPTIONS;
+}
+@object GenBooleanClass KOptSound = {
+    GI_visMoniker = 'T', "T\232ne (T)";
+    GBI_identifier = OPT_SOUND;
+}
+
+@object GenInteractionClass KTempoGroup = {
+    GI_comp = @KTempoList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass KTempoList = {
+    GI_comp = @KTempo0, @KTempo1, @KTempo2;
+    GIGI_selection = TEMPO_NORM;
+    GIGI_destination = @KField;
+    GIGI_applyMsg = MSG_KF_SET_TEMPO;
+}
+@object GenItemClass KTempo0 = {
+    GI_visMoniker = 'g', "Tempo gem\237tlich";
+    GII_identifier = TEMPO_SLOW;
+}
+@object GenItemClass KTempo1 = {
+    GI_visMoniker = 'n', "Tempo normal";
+    GII_identifier = TEMPO_NORM;
+}
+@object GenItemClass KTempo2 = {
+    GI_visMoniker = 'f', "Tempo flott";
+    GII_identifier = TEMPO_FAST;
+}
+
+/* Bildersatz; beim ersten Start passend zum Bildschirm gewaehlt */
+@object GenInteractionClass KColorGroup = {
+    GI_comp = @KColorList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass KColorList = {
+    GI_comp = @KCol16, @KColRGB;
+    GIGI_selection = COL_RGB;
+    GIGI_destination = @KField;
+    GIGI_applyMsg = MSG_KF_SET_COLORS;
+}
+@object GenItemClass KCol16 = {
+    GI_visMoniker = '1', "16 Farben";
+    GII_identifier = COL_16;
+}
+@object GenItemClass KColRGB = {
+    GI_visMoniker = 'V', "Viele Farben (RGB)";
+    GII_identifier = COL_RGB;
+}
+@object GenTriggerClass KClearTrigger = {
+    GI_visMoniker = 'l', "Rekord l\232schen";       /* "..." haengt GEOS an */
+    GTI_destination = @KField;  GTI_actionMsg = MSG_KF_ASK_CLEAR;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Rueckfrage. "Abbrechen" ist vorgewaehlt und gilt auch bei Esc
+ * (VMO_CANCEL), damit Enter nicht aus Versehen loescht. */
+@object GenInteractionClass KClearDialog = {
+    GI_visMoniker = "Rekord l\232schen";
+    GI_comp = @KClearText, @KClearYes, @KClearNo;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+}
+@object GenGlyphClass KClearText = {
+    GI_visMoniker = "Den Rekord wirklich auf 0 setzen?";
+}
+@object GenTriggerClass KClearYes = {
+    GI_visMoniker = "L\232schen";
+    GTI_destination = @KField;  GTI_actionMsg = MSG_KF_CLEAR_RECORD;
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+}
+@object GenTriggerClass KClearNo = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+    HINT_DEFAULT_FOCUS;
+}
+
+/* ---------- Spielfeld ---------- */
+
+/* Fuellt das ganze Fenster, keine Bildlaufleisten; alle Tasten gehen an
+ * KContent. Die Anfangsgroesse gilt fuer das nicht maximierte Fenster. */
+@object GenViewClass KView = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GVI_content = @KContent;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
+    GVI_color = { C_LIGHT_CYAN, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PCT_OF_FIELD_WIDTH | PCT_75,
+                          SST_PCT_OF_FIELD_HEIGHT | PCT_70, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | MIN_W, SST_PIXELS | MIN_H, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+@end Interface;
+
+/* Inhalt der Ansicht, immer so gross wie sie, mit dem Spielfeld als
+ * einzigem Kind */
+@start Content;
+
+@object KContentClass KContent = {
+    VCI_comp = @KField;
+    VCNI_view = KView;
+    VCNI_attrs = @default | VCNA_SAME_WIDTH_AS_VIEW | VCNA_SAME_HEIGHT_AS_VIEW;
+}
+@object KFieldClass KField = {
+}
+
+@end Content;
+
+/***********************************************************************
+ *              Globaler Zustand
+ ***********************************************************************/
+
+/* Orte in 1/16 Bildpunkt (FIX), damit auch langsame Bewegung glatt laeuft */
+#define FIX(v)      ((sword) ((v) * 16))    /* Punkte -> 1/16 */
+#define PIX(v)      ((sword) ((v) >> 4))    /* 1/16 -> Punkte */
+
+/* Massstab: sz = 2, 3, 4 bedeutet 1fach, 1,5fach, 2fach */
+static sword   sz = 2;
+#define Z(v)        ((sword) ((sword) (v) * sz / 2))
+#define BR          Z(6)                    /* halbe Kugel */
+#define SPR_W(n)    ((sword) sprSize[sz - 2][n][0])
+#define SPR_H(n)    ((sword) sprSize[sz - 2][n][1])
+#define SP_NONE     0xff
+
+/* Groesse des Spielfelds und die Aufteilung daraus, siehe Layout */
+static sword   W = MIN_W, H = MIN_H;
+static sword   sLaidW, sLaidH;              /* dafuer wurde gerechnet, 0 = nie */
+static sword   hudH;                        /* Hoehe der Leiste oben */
+static sword   stw, sth;                    /* Feld eines Steins: Breite, Hoehe */
+static sword   gx, gy;                      /* linke obere Ecke der Mauer */
+static sword   pnl, pnt, pnr, pnb;          /* Rechteck der Tafel */
+
+/* Steine, Reihe fuer Reihe */
+static byte    cType[NUM_CELLS];            /* 0 = leer, 1-7, K_... */
+static byte    cHits[NUM_CELLS];            /* noetige Treffer */
+static byte    cGrow[NUM_CELLS];            /* Aufbau: 0 .. FULL_GROWN */
+static byte    cLook[NUM_CELLS];            /* Blick: links, geradeaus, rechts */
+static byte    cFx[NUM_CELLS];              /* so lange blinzelt/blitzt er noch */
+static byte    cDirty[NUM_CELLS];           /* 1 = neu zeichnen */
+static word    sRows;                       /* Reihen in diesem Level */
+static word    sLeft;                       /* Steine, die noch fehlen */
+static sword   sBuildT;                     /* Schritte seit Beginn des Aufbaus */
+static Boolean sBuilt;                      /* die Mauer steht */
+static word    sGaze;                       /* welcher Stein als naechster schaut */
+
+/* Kugeln; x, y = Mitte, vx, vy = je Teilschritt */
+typedef struct {
+    byte  st;                   /* B_... */
+    sword x, y, vx, vy;
+} Ball;
+#define B_FREE      0
+#define B_FLY       1
+#define B_ONPAD     2           /* liegt auf dem Pad und wartet */
+static Ball    ball[NUM_BALLS];
+
+/* Pad */
+static sword   padX, padW, padTop;          /* linke Kante, Breite, Oberkante */
+static sword   padBase;                     /* gewoehnliche Breite */
+static sword   padMaxV, padKeyV;            /* Hoechsttempo mit Maus, Tasten */
+
+/* Eine Figur: alles, was sich ausser Steinen und Pad bewegt */
+typedef struct {
+    byte    type;               /* T_..., 0 = Platz ist frei */
+    byte    spr;                /* Bild SP_... oder SP_NONE */
+    word    t;                  /* Schritte, seit es sie gibt */
+    sword   x, y;               /* linke obere Ecke des Bildes, 1/16 Punkt */
+    sword   vx, vy;             /* Tempo je Schritt, 1/16 Punkt */
+    sword   p, q;               /* je nach Art, siehe klogik.goh */
+    /* So steht die Figur gerade auf dem Bildschirm: */
+    Boolean shown;
+    byte    oSpr;
+    sword   ol, ot, or, ob;     /* Rechteck, rechts/unten ausschliesslich */
+} Fig;
+
+/* Arten von Figuren (type) */
+#define T_FREE      0
+#define T_CLOUD     1
+#define T_TWINKLE   2           /* funkelnder Stern */
+#define T_FLOWER    3
+#define T_BUTTERFLY 4
+#define T_POFF      5           /* Woelkchen, wo ein Stein war */
+#define T_SHARD     6           /* Splitter */
+#define T_ITEM      7           /* Geschenk */
+#define T_BALL      8
+#define T_LOGO      9           /* Buchstabe des Schriftzugs */
+
+/* Plaetze in fig[], von hinten nach vorn */
+#define F_CLOUD     0           /* 3 */
+#define F_TWINKLE   3           /* 6 */
+#define F_FLOWER    9           /* 8 */
+#define F_FLY       17          /* 2 Schmetterlinge */
+#define F_FRONT     19          /* ab hier vor Steinen und Pad */
+#define F_EFFECT    19          /* 24 */
+#define F_ITEM      43          /* 5 */
+#define F_BALL      48          /* NUM_BALLS */
+#define F_LOGO      54          /* LOGO_N */
+#define NUM_FIG     (F_LOGO + LOGO_N)
+static Fig     fig[NUM_FIG];
+
+/* Stand des Spiels */
+static byte    sMode = M_TITLE;
+static byte    sOldMode;                    /* vor der Pause */
+static byte    sSky;                        /* Tageszeit SKY_... */
+static word    sLevel;
+static dword   sScore, sRecord;
+static word    sLives = START_LIVES;
+static word    sFaster;                     /* je Level 1/32 schneller */
+static word    sCombo;                      /* Steine, seit die Kugel auf dem Pad war */
+static Boolean sNewRecord;
+static word    sWideT, sSnailT;             /* so lange wirkt das Geschenk noch */
+static word    sSpeed, sSubStep;            /* Tempo der Kugel, siehe StepPlay */
+static sword   sItemV;                      /* Falltempo der Geschenke */
+static word    sClearT;                     /* Schritte seit "Level geschafft" */
+static word    sSad, sSquash;               /* Pad ist traurig, federt */
+static word    sClock;                      /* laeuft immer: Takt der Animationen */
+static word    sSeed = 24126;               /* Zufall, siehe Rnd */
+static word    sQuiet;                      /* siehe Snd */
+
+/* Tafel und Mitteilung */
+static Boolean sPanel = TRUE;               /* die Tafel ist zu sehen */
+static word    sPanelT;                     /* seit so vielen Schritten */
+static Boolean sPanelNew;                   /* eben erschienen oder verschwunden */
+static optr    sMsg;
+static word    sMsgT;                       /* so viele Schritte noch */
+
+/* Eingabe. sMouse: das Pad folgt der Maus, sonst den Pfeiltasten. sKeyT
+ * haelt das Pad auch dann an, wenn das Loslassen einer Taste verloren
+ * geht, weil gerade ein Menue aufging. */
+static Boolean sMouse;
+static sword   sMouseX;
+static sbyte   sKeyDir;                     /* -1, 0, 1 */
+static word    sKeyT;
+static sword   sKeyV;
+
+/* Einstellungen */
+static byte    sOpts = OPT_SOUND;
+static byte    sTempo = TEMPO_NORM;
+static byte    sRgb = COL_RGB;              /* COL_...: Bildersatz und Farben */
+
+/* Zeitgeber */
+static TimerHandle sTimer;
+static word    sTimerId;
+static Boolean sTimerOn;
+static dword   sLast;                       /* TimerGetCount beim letzten Tick */
+static word    sAcc;                        /* noch nicht verbrauchte Ticks */
+
+/* Zeichnen */
+static GStateHandle curGs;                  /* hierhin malen alle Funktionen */
+static sword   orgX, orgY;                  /* Ecke des Spielfelds im Fenster */
+static Boolean sOpen;                       /* Fenster ist zu sehen */
+static Boolean sFull;                       /* beim naechsten Tick alles neu */
+static byte    sHudDirty;                   /* HUD_...: Teile der Leiste neu */
+
+/* Teile der Anzeigeleiste */
+#define HUD_LEVEL   1
+#define HUD_SCORE   2
+#define HUD_MSG     4
+#define HUD_LIVES   8
+#define HUD_ALL     15
+
+/* Text aus StringsUI. Der Block ist gesperrt, solange das Programm laeuft
+ * (siehe MSG_GEN_PROCESS_OPEN_APPLICATION), darum gilt der Zeiger immer. */
+#define STR(o)      ((char *) LMemDeref(o))
+
+/* Rechteck als vier Werte; rechts und unten gehoeren nicht mehr dazu */
+#define OVERLAP(l1, t1, r1, b1, l2, t2, r2, b2) \
+    ((l1) < (r2) && (l2) < (r1) && (t1) < (b2) && (t2) < (b1))
+
+/* Sinus: 256 Schritte je Kreis, Werte -64 .. 64 */
+static const sbyte sinTab[256] = {
+    0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 16, 17, 19, 20, 22, 23,
+    24, 26, 27, 29, 30, 32, 33, 34, 36, 37, 38, 39, 41, 42, 43, 44,
+    45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 56, 57, 58, 59,
+    59, 60, 60, 61, 61, 62, 62, 62, 63, 63, 63, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 63, 63, 63, 62, 62, 62, 61, 61, 60, 60,
+    59, 59, 58, 57, 56, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46,
+    45, 44, 43, 42, 41, 39, 38, 37, 36, 34, 33, 32, 30, 29, 27, 26,
+    24, 23, 22, 20, 19, 17, 16, 14, 12, 11, 9, 8, 6, 5, 3, 2,
+    0, -2, -3, -5, -6, -8, -9, -11, -12, -14, -16, -17, -19, -20, -22, -23,
+    -24, -26, -27, -29, -30, -32, -33, -34, -36, -37, -38, -39, -41, -42, -43, -44,
+    -45, -46, -47, -48, -49, -50, -51, -52, -53, -54, -55, -56, -56, -57, -58, -59,
+    -59, -60, -60, -61, -61, -62, -62, -62, -63, -63, -63, -64, -64, -64, -64, -64,
+    -64, -64, -64, -64, -64, -64, -63, -63, -63, -62, -62, -62, -61, -61, -60, -60,
+    -59, -59, -58, -57, -56, -56, -55, -54, -53, -52, -51, -50, -49, -48, -47, -46,
+    -45, -44, -43, -42, -41, -39, -38, -37, -36, -34, -33, -32, -30, -29, -27, -26,
+    -24, -23, -22, -20, -19, -17, -16, -14, -12, -11, -9, -8, -6, -5, -3, -2
+};
+
+/* Flugrichtungen von links flach (0) ueber senkrecht (16) nach rechts
+ * flach (32): vx, vy, zusammen immer 48 lang */
+#define NUM_DIR     33
+static const sbyte dirTab[NUM_DIR][2] = {
+    {-42,-23}, {-41,-25}, {-39,-28}, {-37,-31}, {-35,-33}, {-33,-35},
+    {-30,-37}, {-27,-39}, {-25,-41}, {-22,-43}, {-19,-44}, {-16,-45},
+    {-13,-46}, {-10,-47}, {-6,-48}, {-3,-48}, {2,-48}, {3,-48},
+    {6,-48}, {10,-47}, {13,-46}, {16,-45}, {19,-44}, {22,-43},
+    {25,-41}, {27,-39}, {30,-37}, {33,-35}, {35,-33}, {37,-31},
+    {39,-28}, {41,-25}, {42,-23}
+};
+
+/* wird schon in kland.goh und kstein.goh gebraucht, steht in kbild.goh */
+static void DrawSprite(word nr, sword x, sword y);
+
+@include "klevel.goh"
+
+static const optr levName[NUM_LEVELS] = {
+    @StrLev0, @StrLev1, @StrLev2, @StrLev3,
+    @StrLev4, @StrLev5, @StrLev6, @StrLev7,
+    @StrLev8, @StrLev9, @StrLev10, @StrLev11
+};
+
+@include "kton.goh"
+@include "kland.goh"
+@include "kstein.goh"
+@include "kbild.goh"
+@include "klogik.goh"
+
+/***********************************************************************
+ *              Zeitgeber
+ ***********************************************************************/
+
+/* Naechsten Tick bestellen. Der Zeitgeber laeuft nur einmal ab und wird
+ * am Ende von MSG_KF_TICK neu gestellt; so stauen sich auf langsamen
+ * Rechnern keine Nachrichten. */
+static void
+ArmTimer(void)
+{
+    if (!sTimerOn && sOpen) {
+        sTimerOn = TRUE;
+        sTimer = TimerStart(TIMER_EVENT_ONE_SHOT, @KField, STEP_TICKS,
+                            MSG_KF_TICK, 0, &sTimerId);
+    }
+}
+
+static void
+StopTimer(void)
+{
+    if (sTimerOn) {
+        TimerStop(sTimer, sTimerId);
+        sTimerOn = FALSE;
+    }
+}
+
+/***********************************************************************
+ *              Prozess: Start, Ende, Klang
+ ***********************************************************************/
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_OPEN_APPLICATION (KProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmstart: Texte sperren, Einstellungen lesen,
+ *              Klaenge anmelden, Farben passend zum Bildschirm waehlen,
+ *              Fenster maximieren.
+ * AUFGERUFEN:  System beim Programmstart
+ * PARAMETER:   attachFlags, launchBlock, extraState (nicht benutzt)
+ ***********************************************************************/
+@method KProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    word          w, dc;
+    Boolean       colKnown, full = TRUE;
+
+    MemLock(OptrToHandle(@StrLevel));
+    sSeed ^= (word) TimerGetCount();
+    /* InitFileReadInteger gibt FALSE zurueck, wenn der Eintrag da ist */
+    ReadRecord();
+    if (!InitFileReadInteger(INI_CAT, "Optionen", &w)) sOpts = (byte) w;
+    if (!InitFileReadInteger(INI_CAT, "Tempo", &w) && w <= TEMPO_FAST) sTempo = (byte) w;
+    if (!InitFileReadInteger(INI_CAT, "Vollbild", &w)) full = (w != 0);
+    colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
+    if (colKnown) sRgb = w ? COL_RGB : COL_16;
+    SoundInit();
+
+    /* Der Bildschirm muss bekannt sein, bevor das Fenster aufgeht */
+    @call KApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+    dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+    if (!colKnown && dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB) {
+        sRgb = COL_16;
+    }
+    LoadLevel();                /* hinter der Titeltafel steht Level 1 */
+    PutOnPad();
+    if (full) @call KPrimary::MSG_GEN_DISPLAY_SET_MAXIMIZED();
+
+    @callsuper();
+
+    @call KColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sRgb, FALSE);
+    @call KTempoList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sTempo, FALSE);
+    @call KOptList::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(sOpts, 0);
+}
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_CLOSE_APPLICATION (KProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmende: Zeitgeber anhalten, Klaenge freigeben,
+ *              Einstellungen sichern.
+ * AUFGERUFEN:  System beim Programmende
+ * RUECKGABE:   MemHandle der Oberklasse
+ ***********************************************************************/
+@method KProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    StopTimer();
+    SoundExit();
+    WriteRecord();
+    InitFileWriteInteger(INI_CAT, "Optionen", sOpts);
+    InitFileWriteInteger(INI_CAT, "Tempo", sTempo);
+    InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    InitFileWriteInteger(INI_CAT, "Vollbild",
+                         @call KPrimary::MSG_GEN_DISPLAY_GET_MAXIMIZED() ? 1 : 0);
+    InitFileCommit();
+    MemUnlock(OptrToHandle(@StrLevel));
+    return @callsuper();
+}
+
+/* Klang spielen: hier im Prozess-Thread, dem die Klaenge gehoeren */
+@method KProcessClass, MSG_KP_SOUND
+{
+    PlaySound(snd);
+}
+
+/***********************************************************************
+ *              Programm-Objekt und Inhalt: Fokus, Groesse, Tastatur
+ ***********************************************************************/
+
+/* Ein anderes Programm ist jetzt vorn: Spiel anhalten. Das gehoert ans
+ * Programm-Objekt und nicht an KContent: Die Ansicht verliert den Fokus
+ * schon, wenn man ein Menue des Spiels anklickt. */
+@method KApplicationClass, MSG_META_LOST_FOCUS_EXCL
+{
+    @callsuper();
+    @send KField::MSG_KF_APP_LEFT();
+}
+
+/* Groesse der Ansicht uebernehmen, in den erlaubten Grenzen */
+static void
+TakeSize(word w, word h)
+{
+    W = (w < MIN_W) ? MIN_W : (w > MAX_W) ? MAX_W : (sword) w;
+    H = (h < MIN_H) ? MIN_H : (h > MAX_H) ? MAX_H : (sword) h;
+    if (W != sLaidW || H != sLaidH) Layout();
+}
+
+/* GEOS soll das Spielfeld in der neuen Groesse anordnen und zeichnen */
+static void
+FieldInvalid(void)
+{
+    @call KField::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_IMAGE_INVALID,
+                                       VUM_DELAYED_VIA_UI_QUEUE);
+}
+
+/* Fenster geht auf oder bekommt eine andere Groesse */
+@method KContentClass, MSG_META_CONTENT_VIEW_WIN_OPENED
+{
+    TakeSize(viewWidth, viewHeight);
+    @callsuper();
+    FieldInvalid();
+}
+@method KContentClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
+{
+    TakeSize(viewWidth, viewHeight);
+    @callsuper();
+    FieldInvalid();
+}
+
+/* Taste gedrueckt oder losgelassen: ohne Alt/Strg zuerst dem Spielfeld
+ * anbieten. Was es nicht kennt, bekommt die Oberklasse (Menuekuerzel). */
+@method KContentClass, MSG_META_KBD_CHAR
+{
+    if (!(flags & CF_STATE_KEY) &&
+        !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        if (@call KField::MSG_KF_KEY(character, flags)) return;
+    }
+    @callsuper();
+}
+
+/***********************************************************************
+ *              Spielfeld (KFieldClass): Fenster und Zeichnen
+ ***********************************************************************/
+
+@method KFieldClass, MSG_VIS_RECALC_SIZE
+{
+    return MAKE_SIZE_DWORD(W, H);
+}
+
+/* Fenster geht auf: ab jetzt wird gezeichnet, die Uhr laeuft */
+@method KFieldClass, MSG_VIS_OPEN
+{
+    @callsuper();
+    sOpen = TRUE;
+    sLast = TimerGetCount();
+    ArmTimer();
+    @call KView::MSG_META_GRAB_FOCUS_EXCL();
+    @call KView::MSG_META_GRAB_TARGET_EXCL();
+}
+
+/* Fenster geht zu oder wird zum Symbol: Uhr anhalten, ein laufendes
+ * Spiel pausieren, Zeichenflaechen freigeben */
+@method KFieldClass, MSG_VIS_CLOSE
+{
+    sOpen = FALSE;
+    StopTimer();
+    if (sMode == M_PLAY) TogglePause();
+    BufFree();
+    @callsuper();
+}
+
+/* GEOS will einen Teil des Spielfelds neu gezeichnet haben */
+@method KFieldClass, MSG_VIS_DRAW
+{
+    Rectangle mb;
+
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    if (!sLaidW) return;
+    curGs = gstate;
+    GrSaveState(gstate);
+    GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    GrGetMaskBounds(gstate, &mb);       /* rechts/unten einschliesslich */
+    if (mb.R_right >= mb.R_left && mb.R_bottom >= mb.R_top) {
+        PaintAround(mb.R_left, mb.R_top, mb.R_right + 1, mb.R_bottom + 1);
+        if (sPanel) PaintPanel();
+    }
+    GrRestoreState(gstate);
+    curGs = NullHandle;
+}
+
+/***********************************************************************
+ *              MSG_KF_TICK (KFieldClass)
+ ***********************************************************************
+ * ZWECK:       Der Herzschlag: das Spiel um die vergangene Zeit
+ *              weiterrechnen und das Geaenderte zeichnen.
+ * AUFGERUFEN:  Zeitgeber, siehe ArmTimer
+ * HINWEIS:     In der Pause wird nur noch einmal gezeichnet und die Uhr
+ *              nicht neu gestellt; so kostet sie keine Rechenzeit.
+ ***********************************************************************/
+@method KFieldClass, MSG_KF_TICK
+{
+    dword now = TimerGetCount();
+    word  n;
+
+    sTimerOn = FALSE;
+    if (!sOpen || !sLaidW) return;
+
+    /* Aus der vergangenen Zeit werden Schritte. Langsame Rechner lassen
+     * Bilder aus, das Spiel bleibt gleich schnell. */
+    n = (now - sLast > 60) ? 60 : (word) (now - sLast);
+    sLast = now;
+    sAcc += n;
+    n = sAcc / STEP_TICKS;
+    sAcc -= n * STEP_TICKS;
+    if (n > MAX_CATCHUP) n = MAX_CATCHUP;
+    while (n && sMode != M_PAUSE) {
+        Step();
+        n--;
+    }
+    DrawChanges();
+    if (sMode != M_PAUSE) ArmTimer();
+}
+
+/***********************************************************************
+ *              Spielfeld: Maus und Tastatur
+ ***********************************************************************/
+
+/* Das Pad kommt zum Zeiger. Nur echte Bewegung zaehlt, sonst naehme die
+ * ruhende Maus den Pfeiltasten das Pad wieder weg. */
+@method KFieldClass, MSG_META_PTR
+{
+    sword x = xPosition - pself->VI_bounds.R_left;
+
+    retVal->flags = MRF_PROCESSED;
+    if (x == sMouseX) return;
+    sMouseX = x;
+    sMouse = TRUE;
+}
+
+/* Klick: Kugel los oder auf einer Tafel weiter */
+@method KFieldClass, MSG_META_START_SELECT
+{
+    retVal->flags = MRF_PROCESSED;
+    @send KView::MSG_META_GRAB_FOCUS_EXCL();
+    GoOn();
+    ArmTimer();
+}
+
+/* Pfeiltaste gedrueckt (auch die Wiederholung) oder losgelassen */
+static void
+ArrowKey(sbyte dir, Boolean release)
+{
+    if (!release) {
+        sMouse = FALSE;
+        sKeyDir = dir;
+        sKeyT = PER_SEC;
+    } else if (sKeyDir == dir) sKeyDir = 0;
+}
+
+static void
+Fullscreen(void)
+{
+    if (@call KPrimary::MSG_GEN_DISPLAY_GET_MAXIMIZED()) {
+        @call KPrimary::MSG_GEN_DISPLAY_SET_NOT_MAXIMIZED();
+    } else {
+        @call KPrimary::MSG_GEN_DISPLAY_SET_MAXIMIZED();
+    }
+}
+
+/* Taste aus MSG_META_KBD_CHAR. RUECKGABE: TRUE = verbraucht.
+ * character: oberes Byte Zeichensatz (CS_CONTROL = Steuertaste) */
+@method KFieldClass, MSG_KF_KEY
+{
+    byte    c = (byte) character;
+    Boolean release = (flags & CF_RELEASE) != 0;
+    Boolean used = TRUE;
+
+    if ((character >> 8) == CS_CONTROL && (c == VC_LEFT || c == VC_RIGHT)) {
+        ArrowKey(c == VC_LEFT ? -1 : 1, release);
+        return TRUE;
+    }
+    if (!(flags & CF_FIRST_PRESS)) return FALSE;
+    if ((character >> 8) == CS_CONTROL) {
+        switch (c) {
+        case VC_ENTER:  GoOn(); break;
+        case VC_ESCAPE: TogglePause(); break;
+        case VC_F1:     HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+                        break;
+        case VC_F2:     NewGame(); break;
+        default:        used = FALSE;
+        }
+    } else {
+        switch (c) {
+        case ' ':       GoOn(); break;
+        case 'p': case 'P': TogglePause(); break;
+        case 'n': case 'N': NewGame(); break;
+        case 'v': case 'V': Fullscreen(); break;
+        case 't': case 'T':
+            sOpts ^= OPT_SOUND;
+            @call KOptList::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(sOpts, 0);
+            break;
+        default:        used = FALSE;
+        }
+    }
+    ArmTimer();
+    return used;
+}
+
+/***********************************************************************
+ *              Spielfeld: Menues
+ ***********************************************************************/
+
+/* Nach einem Menuepunkt gehoert die Tastatur wieder dem Spielfeld */
+#define KEYS_BACK   @send KView::MSG_META_GRAB_FOCUS_EXCL()
+
+@method KFieldClass, MSG_KF_NEW
+{
+    NewGame();
+    KEYS_BACK;
+    ArmTimer();
+}
+
+@method KFieldClass, MSG_KF_PAUSE
+{
+    TogglePause();
+    KEYS_BACK;
+    ArmTimer();
+}
+
+@method KFieldClass, MSG_KF_FULLSCREEN
+{
+    Fullscreen();
+    KEYS_BACK;
+}
+
+@method KFieldClass, MSG_KF_CLEAR_RECORD
+{
+    sRecord = 0;
+    sNewRecord = FALSE;
+    WriteRecord();
+    sFull = TRUE;
+    ArmTimer();
+}
+
+@method KFieldClass, MSG_KF_APP_LEFT
+{
+    if (sMode == M_PLAY) TogglePause();
+}
+
+/* Dialoge ueber dem Spielfeld: ein laufendes Spiel wartet solange */
+@method KFieldClass, MSG_KF_ABOUT
+{
+    if (sMode == M_PLAY) TogglePause();
+    @call KAboutDialog::MSG_GEN_INTERACTION_INITIATE();
+}
+
+@method KFieldClass, MSG_KF_ASK_CLEAR
+{
+    if (sMode == M_PLAY) TogglePause();
+    @call KClearDialog::MSG_GEN_INTERACTION_INITIATE();
+}
+
+/* Toene und Tempo aus dem Menue Optionen */
+@method KFieldClass, MSG_KF_SET_OPTIONS
+{
+    sOpts = (byte) selectedBooleans;
+}
+
+@method KFieldClass, MSG_KF_SET_TEMPO
+{
+    sTempo = (byte) selection;
+}
+
+/* Anderer Bildersatz: Zeichenflaechen im neuen Format anlegen lassen */
+@method KFieldClass, MSG_KF_SET_COLORS
+{
+    sRgb = (byte) selection;
+    BufFree();
+    sFull = TRUE;
+    ArmTimer();
+}

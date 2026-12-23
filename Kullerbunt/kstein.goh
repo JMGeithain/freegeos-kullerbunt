@@ -1,0 +1,186 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  DATEI:     kstein.goh  -  Steine und Pad zeichnen
+ *
+ *  Steine und Pad haben je nach Fenster eine andere Groesse. Darum
+ *  werden sie aus Rechtecken gemalt; nur Gesichter, Schuhe und die roten
+ *  Kappen des Pads sind Bilder.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode")
+
+/***********************************************************************
+ *              Steine
+ ***********************************************************************/
+
+/* Je Steinart: Licht, obere und untere Haelfte, Rand */
+#define BC_LIGHT    0
+#define BC_TOP      1
+#define BC_BOTTOM   2
+#define BC_EDGE     3
+static const byte brickCol[NUM_KINDS][4][4] = {
+    { {C_WHITE,255,204,204},      {C_LIGHT_RED,255,102,102},     /* rot */
+      {C_LIGHT_RED,255,51,51},    {C_RED,153,0,0} },
+    { {C_WHITE,255,204,153},      {C_YELLOW,255,153,51},         /* orange */
+      {C_YELLOW,255,102,0},       {C_BROWN,153,51,0} },
+    { {C_WHITE,255,255,204},      {C_YELLOW,255,255,102},        /* gelb */
+      {C_YELLOW,255,204,0},       {C_BROWN,153,102,0} },
+    { {C_WHITE,204,255,204},      {C_LIGHT_GREEN,102,255,102},   /* gruen */
+      {C_LIGHT_GREEN,51,204,51},  {C_GREEN,0,102,0} },
+    { {C_WHITE,204,255,255},      {C_LIGHT_CYAN,102,255,255},    /* tuerkis */
+      {C_LIGHT_CYAN,51,204,204},  {C_CYAN,0,102,102} },
+    { {C_LIGHT_CYAN,204,204,255}, {C_LIGHT_BLUE,102,153,255},    /* blau */
+      {C_LIGHT_BLUE,51,102,255},  {C_BLUE,0,0,153} },
+    { {C_WHITE,255,204,255},      {C_LIGHT_VIOLET,255,153,204},  /* rosa */
+      {C_LIGHT_VIOLET,255,102,204}, {C_VIOLET,153,0,102} },
+    { {C_WHITE,255,255,255},      {C_LIGHT_GRAY,221,221,221},    /* Silber */
+      {C_LIGHT_GRAY,187,187,187}, {C_DARK_GRAY,85,85,85} },
+    { {C_LIGHT_VIOLET,255,204,255}, {C_VIOLET,204,102,255},      /* Geschenk */
+      {C_VIOLET,153,51,204},      {C_BLUE,51,0,102} }
+};
+
+/* Beim Aufbau waechst der Stein aus der Mitte: fehlender Rand in 1/16
+ * seiner Groesse, Index = cGrow */
+static const byte growTab[FULL_GROWN + 1] = { 8, 7, 5, 3, 1, 0, 0 };
+
+/* Stein Nummer i in sein Feld mit der Ecke x, y malen */
+static void
+DrawBrick(word i, sword x, sword y)
+{
+    word  kind = cType[i], face, w;
+    word  g = growTab[cGrow[i]];
+    sword mx = stw * g / 16, my = sth * g / 16;
+    sword l = x + mx, t = y + my;       /* rechts und unten bleibt ein */
+    sword r = x + stw - 1 - mx;         /* Punkt Fuge */
+    sword b = y + sth - 1 - my;
+    sword e = Z(1), mid = (t + b) / 2;
+    const byte (*c)[4] = brickCol[kind - 1];
+    Boolean flash = (cFx[i] && kind == K_SILVER);
+
+    if (b - t < 4 * e) return;
+    AreaP(c[BC_EDGE]);                  /* Rand mit runden Ecken */
+    GrFillRect(curGs, l + e, t, r - e, b);
+    GrFillRect(curGs, l, t + e, r, b - e);
+    if (flash) Area(CL_WHITE);          /* getroffenes Silber blitzt */
+    else AreaP(c[BC_TOP]);
+    GrFillRect(curGs, l + e, t + e, r - e, b - e);
+    if (kind == K_ORANGE && !sRgb) {    /* 16 Farben: Orange gerastert */
+        GrSetAreaColor(curGs, CF_INDEX, C_LIGHT_RED, 0, 0);
+        GrSetAreaMaskSys(curGs, SDM_50);
+        GrFillRect(curGs, l + e, t + e, r - e, b - e);
+        GrSetAreaMaskSys(curGs, SDM_100);
+    } else if (!flash) {
+        AreaP(c[BC_BOTTOM]);
+        GrFillRect(curGs, l + e, mid, r - e, b - e);
+    }
+    AreaP(c[BC_LIGHT]);                 /* Lichtkante oben und links */
+    GrFillRect(curGs, l + e, t + e, r - e, t + 2 * e);
+    GrFillRect(curGs, l + e, t + e, l + 2 * e, b - e);
+    if (cGrow[i] < FULL_GROWN) return;
+
+    if (kind == K_GIFT) {
+        Area(CL_RIBBON);
+        GrFillRect(curGs, l + Z(5), t + e, l + Z(9), b - e);
+        GrFillRect(curGs, r - Z(9), t + e, r - Z(5), b - e);
+    } else {
+        Area(CL_WHITE);                 /* Glanz */
+        GrFillRect(curGs, l + Z(4), t + Z(3), l + Z(4) + (r - l) / 7, t + Z(4));
+    }
+
+    /* Gesicht in die Mitte, wenn Platz ist */
+    if (r - l < Z(26) || b - t < Z(12)) return;
+    if (kind == K_SILVER && cHits[i] == 2) face = SP_FACE4;     /* schlaeft */
+    else if (cFx[i]) face = SP_FACE3;                           /* blinzelt */
+    else face = SP_FACE0 + cLook[i];
+    w = face;
+    DrawSprite(face, (l + r - (sword) SPR_W(w)) / 2, (t + b - (sword) SPR_H(w)) / 2 + e / 2);
+    if (kind == K_SILVER && cHits[i] == 1) {
+        DrawSprite(SP_CRACK, l + Z(3), (t + b - (sword) SPR_H(SP_CRACK)) / 2);
+    }
+}
+
+/* Alle Steine zeichnen, die das Rechteck beruehren */
+static void
+PaintBricks(sword l, sword t, sword r, sword b)
+{
+    sword c0, c1, r0, r1, c, y;
+    word  i;
+
+    if (b <= gy || t >= gy + (sword) sRows * sth) return;
+    r0 = (t <= gy) ? 0 : (t - gy) / sth;
+    r1 = (b - 1 - gy) / sth;
+    if (r1 >= (sword) sRows) r1 = sRows - 1;
+    c0 = (l <= gx) ? 0 : (l - gx) / stw;
+    c1 = (r <= gx) ? 0 : (r - 1 - gx) / stw;
+    if (c1 >= COLS) c1 = COLS - 1;
+    for (; r0 <= r1; r0++) {
+        y = gy + r0 * sth;
+        for (c = c0; c <= c1; c++) {
+            i = (word) r0 * COLS + (word) c;
+            if (cType[i] && cGrow[i]) DrawBrick(i, gx + c * stw, y);
+        }
+    }
+}
+
+/***********************************************************************
+ *              Pad "Hopsa"
+ ***********************************************************************/
+
+/* So sieht das Pad gerade aus; aendert sich etwas, wird es neu gemalt */
+typedef struct {
+    sword x, w;                 /* linke Kante, Breite */
+    byte  look;                 /* 0-2 Blick, 3 blinzelt */
+    byte  foot;                 /* welcher Fuss oben ist */
+    byte  mood;                 /* SP_MOUTH0 + mood: froh, traurig, hopp */
+    byte  down;                 /* 1 = federt nach unten */
+} PadLook;
+static PadLook sPad;            /* wie es auf dem Bildschirm steht */
+
+#define PAD_T       (padTop - Z(5))         /* sein Rechteck */
+#define PAD_B       (padTop + Z(23))
+
+/* Aussehen aus dem Spielzustand ableiten */
+static void
+GetPadLook(PadLook *p)
+{
+    sword d = PIX(ball[0].x) - (padX + padW / 2);
+
+    p->x = padX;
+    p->w = padW;
+    p->look = (sClock % 110 < 5) ? 3 : (d < -Z(30)) ? 0 : (d > Z(30)) ? 2 : 1;
+    p->foot = (byte) ((padX / Z(9)) & 1);
+    p->down = (sSquash != 0);
+    p->mood = sSad ? 1 : p->down ? 2 : 0;
+}
+
+/* Pad malen; das Rechteck l..b ist der Ausschnitt, der gebraucht wird */
+static void
+PaintPad(sword l, sword t, sword r, sword b)
+{
+    const PadLook *p = &sPad;
+    sword mid = p->x + p->w / 2, y = padTop + (p->down ? Z(2) : 0);
+    sword x0, x1;
+
+    if (!OVERLAP(l, t, r, b, p->x, PAD_T, p->x + p->w, PAD_B)) return;
+    DrawSprite(SP_SHOE, mid - Z(20), padTop + Z(p->foot ? 11 : 14));
+    DrawSprite(SP_SHOE, mid + Z(4), padTop + Z(p->foot ? 14 : 11));
+    /* Koerper: zwischen den Kappen Streifen wie in den Kappen */
+    x0 = p->x + SPR_W(SP_CAPL);
+    x1 = p->x + p->w - SPR_W(SP_CAPR);
+    Area(CL_BLACK);
+    GrFillRect(curGs, x0, y, x1, y + Z(14));
+    Area(CL_PAD1);
+    GrFillRect(curGs, x0, y + Z(1), x1, y + Z(3));
+    Area(CL_PAD2);
+    GrFillRect(curGs, x0, y + Z(3), x1, y + Z(9));
+    Area(CL_PAD3);
+    GrFillRect(curGs, x0, y + Z(9), x1, y + Z(13));
+    DrawSprite(SP_CAPL, p->x, y);
+    DrawSprite(SP_CAPR, x1, y);
+    DrawSprite(SP_MOUTH0 + p->mood, mid - SPR_W(SP_MOUTH0) / 2, y + Z(8));
+    DrawSprite(SP_EYES0 + p->look, mid - SPR_W(SP_EYES0) / 2, y - Z(5));
+}
+
+#pragma code_seg()

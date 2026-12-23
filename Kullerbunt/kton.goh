@@ -1,0 +1,118 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  DATEI:     kton.goh  -  Klaenge ueber die Sound-Bibliothek
+ *
+ *  Das Spielfeld (UI-Thread) ruft Snd(SND_...) auf; das schickt eine
+ *  Nachricht an den Prozess, der die Klaenge angemeldet hat und spielt.
+ *
+ ***********************************************************************/
+
+/* Eine Notenfolge besteht aus Befehlen: Instrument waehlen, Ton an,
+ * DeltaTick(n) = n Takte warten, Ton aus. NOTE fasst einen Ton zusammen. */
+#define INSTR(i)    ChangeEnvelope(0, i, IT_STANDARD_TABLE)
+#define NOTE(f, n)  VoiceOn(0, f, DYNAMIC_F), DeltaTick(n), VoiceOff(0)
+#define SONG_END    General(GE_END_OF_SONG)
+
+static const word sndHop[] = {              /* Kugel huepft vom Pad */
+    INSTR(IP_LEAD_SQUARE), NOTE(MIDDLE_C / 2, 2), NOTE(MIDDLE_G / 2, 3), SONG_END
+};
+static const word sndWall[] = {             /* Kugel an der Wand */
+    INSTR(IP_WOODBLOCK), NOTE(MIDDLE_E, 2), SONG_END
+};
+static const word sndClink[] = {            /* Silberstein wacht auf */
+    INSTR(IP_TINKLE_BELL), NOTE(HIGH_A, 2), NOTE(HIGH_C * 2, 3), SONG_END
+};
+static const word sndItem[] = {             /* Geschenk gefangen */
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_E, 3), NOTE(MIDDLE_G, 3),
+    NOTE(HIGH_C, 3), NOTE(HIGH_E, 8), SONG_END
+};
+static const word sndStart[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_C, 5), NOTE(MIDDLE_E, 5),
+    NOTE(MIDDLE_G, 5), NOTE(HIGH_C, 10), SONG_END
+};
+static const word sndWin[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_C, 5), NOTE(MIDDLE_E, 5),
+    NOTE(MIDDLE_G, 5), NOTE(HIGH_C, 9), NOTE(MIDDLE_G, 5), NOTE(HIGH_C, 5),
+    NOTE(HIGH_E, 18), SONG_END
+};
+static const word sndLost[] = {
+    INSTR(IP_LEAD_SQUARE), NOTE(MIDDLE_C, 5), NOTE(MIDDLE_A / 2, 5),
+    NOTE(MIDDLE_F / 2, 10), SONG_END
+};
+static const word sndOver[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_C, 9), NOTE(MIDDLE_B / 2, 9),
+    NOTE(MIDDLE_A / 2, 9), NOTE(MIDDLE_G / 2, 10), NOTE(MIDDLE_E / 2, 24), SONG_END
+};
+/* Steine: Tonleiter aus fuenf Toenen, je Treffer in Folge einen hoeher */
+#define BRICK(n, f) static const word sndBrick##n[] = { \
+    INSTR(IP_TINKLE_BELL), NOTE(f, 5), SONG_END }
+BRICK(0, MIDDLE_C);
+BRICK(1, MIDDLE_D);
+BRICK(2, MIDDLE_E);
+BRICK(3, MIDDLE_G);
+BRICK(4, MIDDLE_A);
+BRICK(5, HIGH_C);
+BRICK(6, HIGH_D);
+BRICK(7, HIGH_E);
+BRICK(8, HIGH_G);
+BRICK(9, HIGH_A);
+
+/* Reihenfolge wie SND_... */
+static const word * const sndTab[NUM_SND] = {
+    sndHop, sndWall, sndClink, sndItem, sndStart, sndWin, sndLost, sndOver,
+    sndBrick0, sndBrick1, sndBrick2, sndBrick3, sndBrick4, sndBrick5,
+    sndBrick6, sndBrick7, sndBrick8, sndBrick9
+};
+static MemHandle hSnd[NUM_SND];             /* NullHandle = bleibt stumm */
+static word      sSndLast = NUM_SND;        /* zuletzt gespielt */
+
+/* Klaenge anmelden (Prozess-Thread, beim Start) */
+static void
+SoundInit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (SoundAllocMusic(sndTab[i], 1, &hSnd[i]) != SOUND_ERROR_NO_ERRORS) {
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+/* Klaenge anhalten und freigeben (Prozess-Thread, beim Ende) */
+static void
+SoundExit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) {
+            SoundStopMusic(hSnd[i]);
+            SoundFreeMusic(hSnd[i]);
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+/* Klang spielen; der vorige wird abgebrochen (eine Stimme) */
+static void
+PlaySound(word snd)
+{
+    if (!hSnd[snd]) return;
+    if (sSndLast < NUM_SND && hSnd[sSndLast]) SoundStopMusic(hSnd[sSndLast]);
+    sSndLast = snd;
+    SoundPlayMusic(hSnd[snd], SP_GAME, 8, EOSF_UNLOCK);
+}
+
+/* Vom Spielfeld aus: Klang beim Prozess bestellen. sQuiet haelt leise
+ * Klaenge (SndSoft) zurueck, solange ein wichtigerer klingt. */
+static void
+Snd(word snd)
+{
+    if (sOpts & OPT_SOUND) @send process::MSG_KP_SOUND(snd);
+    sQuiet = 4;
+}
+static void
+SndSoft(word snd)
+{
+    if (!sQuiet) Snd(snd);
+}

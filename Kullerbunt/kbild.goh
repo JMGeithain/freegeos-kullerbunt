@@ -1,0 +1,590 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  DATEI:     kbild.goh  -  alles auf den Bildschirm bringen
+ *
+ *  So entsteht ein Bild ohne Flackern (wie in Wichtelwurf):
+ *    1. Die fertige Landschaft liegt als Bitmap sBackBm bereit.
+ *    2. Hat sich etwas geaendert, wird nur dieses Rechteck neu gemacht:
+ *       in der kleinen unsichtbaren Bitmap sWorkBm erst die Landschaft,
+ *       dann Wolken, Steine, Pad, Kugeln und Geschenke darueber.
+ *    3. Das fertige Stueck kommt in einem Zug auf den Bildschirm.
+ *
+ *  Beide Bitmaps liegen in einer temporaeren VM-Datei im Papierkorb. Kann
+ *  sie nicht angelegt werden, wird direkt gemalt - langsamer, aber es geht.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode")
+
+#define WORK_W      128         /* groesstes Stueck auf einmal */
+#define WORK_H      128
+
+static FileLongName  sBufName;
+static VMFileHandle  sBufFile;          /* 0 = keine Bitmaps angelegt */
+static VMBlockHandle sBackBm;           /* Landschaft, W x H */
+static VMBlockHandle sWorkBm;           /* Arbeitsflaeche, WORK_W x WORK_H */
+static GStateHandle  sWorkGs;           /* zum Hineinmalen */
+static Boolean       sBufFailed;        /* Anlegen ging schief */
+
+/***********************************************************************
+ *              Text
+ ***********************************************************************/
+
+static char  tBuf[80];                  /* hier werden Texte zusammengesetzt */
+static word  tLen;
+
+static void
+TNew(void)
+{
+    tLen = 0;
+    tBuf[0] = 0;
+}
+
+/* Text anhaengen */
+static void
+TStr(const char *s)
+{
+    while (*s && tLen < sizeof(tBuf) - 1) tBuf[tLen++] = *s++;
+    tBuf[tLen] = 0;
+}
+
+/* Zahl anhaengen */
+static void
+TNum(dword v)
+{
+    char d[11];
+    word n = 10;
+
+    d[10] = 0;
+    do {
+        d[--n] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v);
+    TStr(d + n);
+}
+
+/* Schriftgroesse waechst mit dem Fenster (sz) */
+static void
+Font(word size, Boolean bold)
+{
+    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(Z(size)));
+    GrSetTextStyle(curGs, bold ? TS_BOLD : 0, bold ? 0 : TS_BOLD);
+}
+
+static void
+TextColor(word c)
+{
+    const byte *p = colTab[c];
+    if (sRgb) GrSetTextColor(curGs, CF_RGB, p[1], p[2], p[3]);
+    else GrSetTextColor(curGs, CF_INDEX, p[0], 0, 0);
+}
+
+/* tBuf zeichnen: ab x oder um x herum zentriert */
+static void
+TDraw(sword x, sword y)
+{
+    GrDrawText(curGs, x, y, tBuf, tLen);
+}
+static void
+TCenter(sword x, sword y)
+{
+    GrDrawText(curGs, x - (sword) (GrTextWidth(curGs, tBuf, tLen) / 2), y, tBuf, tLen);
+}
+
+/***********************************************************************
+ *              Figuren
+ ***********************************************************************/
+
+/* Bild nr im passenden Satz zeichnen. Der Bilderblock wird nur dafuer
+ * gesperrt; GEOS darf ihn danach wieder auslagern. */
+static void
+DrawSprite(word nr, sword x, sword y)
+{
+    optr o = sprTab[sRgb][sz - 2][nr];
+
+    MemLock(OptrToHandle(o));
+    GrDrawBitmap(curGs, x, y, (const Bitmap *) LMemDeref(o), 0);
+    MemUnlock(OptrToHandle(o));
+}
+
+/* Rechteck der Figur (rechts/unten ausschliesslich).
+ * RUECKGABE: FALSE = nichts zu sehen */
+static Boolean
+FigRect(const Fig *f, sword *l, sword *t, sword *r, sword *b)
+{
+    if (f->type == T_FREE || f->spr == SP_NONE) return FALSE;
+    *l = PIX(f->x);
+    *t = PIX(f->y);
+    *r = *l + SPR_W(f->spr);
+    *b = *t + SPR_H(f->spr);
+    return TRUE;
+}
+
+/* Figuren von first bis vor last zeichnen, die das Rechteck beruehren */
+static void
+PaintFigures(word first, word last, sword l, sword t, sword r, sword b)
+{
+    const Fig *f;
+    sword      fl, ft, fr, fb;
+
+    for (f = fig + first; f < fig + last; f++) {
+        if (FigRect(f, &fl, &ft, &fr, &fb) && OVERLAP(l, t, r, b, fl, ft, fr, fb)) {
+            DrawSprite(f->spr, fl, ft);
+        }
+    }
+}
+
+/***********************************************************************
+ *              Anzeigeleiste
+ ***********************************************************************/
+
+/* Felder der Leiste: linke und rechte Kante */
+#define H_LEVEL_L   Z(48)
+#define H_LEVEL_R   Z(76)
+#define H_SCORE_L   Z(138)
+#define H_SCORE_R   Z(194)
+#define H_MSG_L     Z(202)
+#define H_MSG_R     (W - Z(106))
+#define H_HEART_L   (W - Z(98))
+#define H_T         Z(3)                /* Ober- und Unterkante der Felder */
+#define H_B         (hudH - Z(4))
+#define H_TEXT      Z(5)
+
+/* Kasten mit Kante wie die GEOS-Bedienelemente: raised = erhaben,
+ * sonst eingelassen; fill = Farbe innen */
+static void
+Bevel(sword l, sword t, sword r, sword b, Boolean raised, word fill)
+{
+    Area(raised ? CL_WHITE : CL_BARD);
+    GrFillRect(curGs, l, t, r, b);
+    Area(raised ? CL_BARD : CL_WHITE);
+    GrFillRect(curGs, l + 1, t + 1, r, b);
+    Area(fill);
+    GrFillRect(curGs, l + 1, t + 1, r - 1, b - 1);
+}
+
+/* Die ganze Leiste; der Aufrufer schneidet auf das Noetige zu */
+static void
+PaintHud(void)
+{
+    word i;
+
+    Area(CL_BAR);
+    GrFillRect(curGs, 0, 0, W, hudH);
+    Area(CL_WHITE);
+    GrFillRect(curGs, 0, 0, W, 1);
+    Area(CL_BARD);
+    GrFillRect(curGs, 0, hudH - 2, W, hudH - 1);
+    Area(CL_BLACK);
+    GrFillRect(curGs, 0, hudH - 1, W, hudH);
+
+    Font(12, TRUE);
+    TextColor(CL_BLACK);
+    TNew();
+    TStr(STR(@StrLevel));
+    TDraw(Z(8), H_TEXT);
+    Bevel(H_LEVEL_L, H_T, H_LEVEL_R, H_B, FALSE, CL_WHITE);
+    TNew();
+    TNum(sLevel + 1);
+    TCenter((H_LEVEL_L + H_LEVEL_R) / 2, H_TEXT);
+
+    TNew();
+    TStr(STR(@StrPunkte));
+    TDraw(Z(88), H_TEXT);
+    Bevel(H_SCORE_L, H_T, H_SCORE_R, H_B, FALSE, CL_WHITE);
+    TNew();
+    TNum(sScore);
+    TCenter((H_SCORE_L + H_SCORE_R) / 2, H_TEXT);
+
+    /* Mitte: Mitteilung, vor dem Start der Name des Levels, sonst Rekord */
+    if (W >= Z(520)) {
+        TNew();
+        TextColor(CL_TITLE);
+        if (sMsgT) {
+            TextColor(CL_ACCENT);
+            TStr(STR(sMsg));
+        } else if (sMode == M_READY && !sBuilt) {
+            TStr(STR(levName[sLevel % NUM_LEVELS]));
+        } else if (sMode == M_READY) {
+            TextColor(CL_ACCENT);
+            TStr(STR(@StrLos));
+        } else {
+            TStr(STR(@StrRekord));
+            TNum(sRecord);
+        }
+        TCenter((H_MSG_L + H_MSG_R) / 2, H_TEXT);
+    }
+
+    for (i = 0; i < MAX_LIVES; i++) {
+        DrawSprite(i < sLives ? SP_HEART1 : SP_HEART0,
+                   H_HEART_L + (sword) i * Z(18), Z(4));
+    }
+}
+
+/***********************************************************************
+ *              Unsichtbare Bitmaps
+ ***********************************************************************/
+
+/* Freigeben; beim naechsten Zeichnen legt BufInit sie neu an */
+static void
+BufFree(void)
+{
+    if (sWorkGs) GrDestroyBitmap(sWorkGs, BMD_KILL_DATA);
+    sWorkGs = NullHandle;
+    sWorkBm = sBackBm = 0;
+    if (sBufFile) {
+        FilePushDir();
+        FileSetStandardPath(SP_WASTE_BASKET);
+        VMClose(sBufFile, FALSE);
+        FileDelete(sBufName);
+        FilePopDir();
+        sBufFile = 0;
+    }
+    sBufFailed = FALSE;
+}
+
+/* Anlegen, falls noetig, und die Landschaft hineinmalen. 8 Bit je Punkt
+ * auch auf Bildschirmen mit mehr Farben: 24 Bit sind viel langsamer.
+ * RUECKGABE: FALSE = geht nicht, dann direkt malen */
+static Boolean
+BufInit(void)
+{
+    BMFormat     fmt;
+    GStateHandle old = curGs, gs = NullHandle;
+
+    if (sWorkGs) return TRUE;
+    if (sBufFailed) return FALSE;
+    fmt = sRgb ? BMF_8BIT : BMF_4BIT;
+
+    memset(sBufName, 0, sizeof(sBufName));      /* VMOpen denkt sich einen aus */
+    FilePushDir();
+    FileSetStandardPath(SP_WASTE_BASKET);
+    sBufFile = VMOpen(sBufName, VMAF_FORCE_READ_WRITE, VMO_TEMP_FILE, 0);
+    FilePopDir();
+    if (sBufFile) {
+        sWorkBm = GrCreateBitmap(fmt, WORK_W, WORK_H, sBufFile, 0, &sWorkGs);
+        sBackBm = GrCreateBitmap(fmt, W, H, sBufFile, 0, &gs);
+    }
+    if (!sBufFile || !sWorkBm || !sBackBm || !sWorkGs || !gs) {
+        if (gs) GrDestroyBitmap(gs, BMD_KILL_DATA);
+        BufFree();
+        sBufFailed = TRUE;
+        return FALSE;
+    }
+    /* Vorgabe waere Rastern; Bilder und Leiste sollen glatt sein */
+    GrSetAreaColorMap(sWorkGs, CMT_CLOSEST);
+    GrSetAreaColorMap(gs, CMT_CLOSEST);
+    curGs = gs;
+    DrawLandscape();
+    curGs = old;
+    GrDestroyBitmap(gs, BMD_LEAVE_DATA);        /* nur den GState, Bild bleibt */
+    return TRUE;
+}
+
+/***********************************************************************
+ *              Rechtecke neu zeichnen
+ ***********************************************************************/
+
+/* Alles im Rechteck nach curGs malen, von hinten nach vorn; der Clip
+ * steht schon darauf */
+static void
+PaintScene(sword l, sword t, sword r, sword b)
+{
+    if (b > hudH) {
+        if (sBackBm) GrDrawHugeBitmap(curGs, 0, 0, sBufFile, sBackBm);
+        else DrawLandscape();
+        PaintFigures(0, F_FRONT, l, t, r, b);
+        PaintBricks(l, t, r, b);
+        PaintPad(l, t, r, b);
+        PaintFigures(F_FRONT, NUM_FIG, l, t, r, b);
+    }
+    if (t < hudH) PaintHud();
+}
+
+/* Ein Stueck, hoechstens WORK_W x WORK_H: unsichtbar malen, dann kopieren.
+ * curGs ist der GState des Fensters, vor und nach dem Aufruf. */
+static void
+BlitPiece(sword l, sword t, sword r, sword b)
+{
+    GStateHandle scr = curGs;
+
+    GrSaveState(scr);
+    GrSetClipRect(scr, PCT_REPLACE, l, t, r, b);
+    if (BufInit()) {
+        curGs = sWorkGs;
+        GrSaveState(sWorkGs);
+        /* verschieben, damit ueberall dieselben Koordinaten gelten */
+        GrApplyTranslation(sWorkGs, MakeWWFixed(-l), MakeWWFixed(-t));
+        GrSetClipRect(sWorkGs, PCT_REPLACE, l, t, r, b);
+        PaintScene(l, t, r, b);
+        GrRestoreState(sWorkGs);
+        curGs = scr;
+        GrDrawHugeBitmap(scr, l, t, sBufFile, sWorkBm);
+    } else {
+        PaintScene(l, t, r, b);
+    }
+    GrRestoreState(scr);
+}
+
+/* Beliebiges Rechteck: auf das Spielfeld begrenzen und zerlegen */
+static void
+Blit(sword l, sword t, sword r, sword b)
+{
+    sword x, y;
+
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (!sRgb) {                /* 4 Bit: nur ganze Bytes, sonst bleiben am */
+        l &= ~7;                /* Rand Punkte stehen; und das Raster der */
+        t &= ~7;                /* orangen Steine muss ueberall passen */
+        r = (r + 7) & ~7;
+    }
+    if (r > W) r = W;
+    if (b > H) b = H;
+    for (y = t; y < b; y += WORK_H) {
+        for (x = l; x < r; x += WORK_W) {
+            BlitPiece(x, y, x + WORK_W < r ? x + WORK_W : r,
+                      y + WORK_H < b ? y + WORK_H : b);
+        }
+    }
+}
+
+/* Rechteck zeichnen, dabei die Tafel aussparen: was darueber, darunter,
+ * links und rechts von ihr liegt */
+static void
+PaintAround(sword l, sword t, sword r, sword b)
+{
+    if (!sPanel || !OVERLAP(l, t, r, b, pnl, pnt, pnr, pnb)) {
+        Blit(l, t, r, b);
+        return;
+    }
+    if (t < pnt) {
+        Blit(l, t, r, pnt);
+        t = pnt;
+    }
+    if (b > pnb) {
+        Blit(l, pnb, r, b);
+        b = pnb;
+    }
+    if (l < pnl) Blit(l, t, pnl, b);
+    if (r > pnr) Blit(pnr, t, r, b);
+}
+
+/* Merken, wie die Figur jetzt auf dem Bildschirm steht */
+static void
+Remember(Fig *f)
+{
+    f->shown = FigRect(f, &f->ol, &f->ot, &f->or, &f->ob);
+    f->oSpr = f->spr;
+}
+
+/* Alte und neue Stelle zusammen oder, wenn weit auseinander, einzeln */
+static void
+PaintMoved(Boolean was, sword ol, sword ot, sword or, sword ob,
+           Boolean vis, sword l, sword t, sword r, sword b)
+{
+    if (vis && was && OVERLAP(l, t, r, b, ol, ot, or, ob)) {
+        PaintAround(l < ol ? l : ol, t < ot ? t : ot,
+                    r > or ? r : or, b > ob ? b : ob);
+    } else {
+        if (was) PaintAround(ol, ot, or, ob);
+        if (vis) PaintAround(l, t, r, b);
+    }
+}
+
+/* Alle Figuren vergleichen und die geaenderten neu zeichnen */
+static void
+RenderFigures(void)
+{
+    Fig    *f;
+    sword   l = 0, t = 0, r = 0, b = 0, ol, ot, or, ob;
+    Boolean vis, was;
+
+    for (f = fig; f < fig + NUM_FIG; f++) {
+        vis = FigRect(f, &l, &t, &r, &b);
+        was = f->shown;
+        if (!vis && !was) continue;
+        ol = f->ol;
+        ot = f->ot;
+        or = f->or;
+        ob = f->ob;
+        if (vis && was && l == ol && t == ot && f->spr == f->oSpr) continue;
+        Remember(f);
+        PaintMoved(was, ol, ot, or, ob, vis, l, t, r, b);
+    }
+}
+
+/* Geaenderte Steine; benachbarte einer Reihe in einem Zug */
+static void
+RenderBricks(void)
+{
+    word i, c, c0;
+
+    for (i = 0; i < sRows; i++) {
+        for (c = 0; c < COLS; c++) {
+            if (!cDirty[i * COLS + c]) continue;
+            c0 = c;
+            while (c < COLS && cDirty[i * COLS + c]) cDirty[i * COLS + c++] = 0;
+            PaintAround(gx + (sword) c0 * stw, gy + (sword) i * sth,
+                        gx + (sword) c * stw, gy + (sword) (i + 1) * sth);
+        }
+    }
+}
+
+static void
+RenderPad(void)
+{
+    PadLook n, o = sPad;
+
+    GetPadLook(&n);
+    if (memcmp(&n, &o, sizeof(PadLook)) == 0) return;
+    sPad = n;
+    PaintMoved(TRUE, o.x, PAD_T, o.x + o.w, PAD_B,
+               TRUE, n.x, PAD_T, n.x + n.w, PAD_B);
+}
+
+/***********************************************************************
+ *              Tafel: Titel, Pause, Level geschafft, Ende
+ ***********************************************************************/
+
+/* Zeile aus StringsUI in der Mitte der Tafel; y ab Oberkante, 1fach */
+static void
+PanelLine(sword y, word col, optr text)
+{
+    TextColor(col);
+    TNew();
+    TStr(STR(text));
+    TCenter((pnl + pnr) / 2, pnt + Z(y));
+}
+
+/* Grundplatte wie ein GEOS-Dialog: erhabene graue Flaeche mit Kopfzeile */
+static void
+PanelFrame(void)
+{
+    Area(CL_BLACK);
+    GrFillRect(curGs, pnl, pnt, pnr, pnb);
+    Bevel(pnl + 1, pnt + 1, pnr - 1, pnb - 1, TRUE, CL_BAR);
+    Bevel(pnl + 5, pnt + 5, pnr - 5, pnb - 5, FALSE, CL_BAR);
+    Area(CL_TITLE);
+    GrFillRect(curGs, pnl + 6, pnt + 6, pnr - 6, pnt + Z(25));
+}
+
+/* Titeltafel: die fuenf Geschenke mit ihrer Wirkung */
+static void
+PanelTitle(void)
+{
+    static const optr label[NUM_ITEMS] = {
+        @StrG0, @StrG1, @StrG2, @StrG3, @StrG4
+    };
+    word  i;
+    sword x;
+
+    Font(12, FALSE);
+    PanelLine(31, CL_BLACK, @StrTitel2);
+    Font(10, FALSE);
+    for (i = 0; i < NUM_ITEMS; i++) {
+        x = pnl + Z(40 + 60 * i);
+        DrawSprite(SP_ITEM0 + i, x - SPR_W(SP_ITEM0) / 2, pnt + Z(49));
+        TextColor(CL_BLACK);
+        TNew();
+        TStr(STR(label[i]));
+        TCenter(x, pnt + Z(77));
+    }
+    Font(12, TRUE);
+    PanelLine(103, CL_ACCENT, @StrTitel3);
+}
+
+/* Punkte und Rekord nach einem Level oder am Ende */
+static void
+PanelScore(void)
+{
+    Font(18, TRUE);
+    TextColor(CL_TITLE);
+    TNew();
+    TStr(STR(@StrPunkteZ));
+    TNum(sScore);
+    TCenter((pnl + pnr) / 2, pnt + Z(38));
+    Font(12, TRUE);
+    TNew();
+    if (sNewRecord) {
+        PanelLine(66, CL_ACCENT, @StrNeuRekord);
+    } else {
+        TextColor(CL_BLACK);
+        TStr(STR(@StrRekord));
+        TNum(sRecord);
+        TCenter((pnl + pnr) / 2, pnt + Z(66));
+    }
+    /* links und rechts Kuller */
+    DrawSprite(SP_BALL0, pnl + Z(28), pnt + Z(42));
+    DrawSprite(SP_BALL0, pnr - Z(28) - SPR_W(SP_BALL0), pnt + Z(42));
+}
+
+/* Die Tafel passend zum Spielzustand; der Rest wurde schon gezeichnet */
+static void
+PaintPanel(void)
+{
+    static const optr head[NUM_MODES] = {
+        @StrTitel1, NullOptr, NullOptr, @StrPause, @StrGeschafft, @StrEnde
+    };
+
+    GrSetAreaColorMap(curGs, CMT_CLOSEST);
+    PanelFrame();
+    if (!head[sMode]) return;
+    Font(12, TRUE);
+    PanelLine(9, CL_WHITE, head[sMode]);
+    if (sMode == M_TITLE) PanelTitle();
+    else if (sMode == M_PAUSE) {
+        DrawSprite(SP_CLOUD, (pnl + pnr - (sword) SPR_W(SP_CLOUD)) / 2, pnt + Z(33));
+        PanelLine(76, CL_BLACK, @StrPause2);
+        PanelLine(103, CL_ACCENT, @StrPause3);
+    } else {
+        PanelScore();
+        PanelLine(103, CL_ACCENT, sMode == M_CLEAR ? @StrNaechstes : @StrNochmal);
+    }
+}
+
+/***********************************************************************
+ *              DrawChanges
+ ***********************************************************************
+ * ZWECK:       Alles, was sich seit dem letzten Aufruf geaendert hat, auf
+ *              den Bildschirm bringen.
+ * AUFGERUFEN:  MSG_KF_TICK
+ * VERAENDERT:  sFull, sPanelNew und sHudDirty (danach 0), fig[].shown usw.
+ ***********************************************************************/
+static void
+DrawChanges(void)
+{
+    Fig *f;
+
+    if (!sOpen) return;
+    curGs = @call KField::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!curGs) return;
+    GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    if (sFull) {
+        sFull = FALSE;
+        for (f = fig; f < fig + NUM_FIG; f++) Remember(f);
+        GetPadLook(&sPad);
+        memset(cDirty, 0, sizeof(cDirty));
+        if (sPanel) PaintPanel();
+        PaintAround(0, 0, W, H);
+    } else {
+        if (sPanelNew) {
+            if (sPanel) PaintPanel();
+            else Blit(pnl, pnt, pnr, pnb);
+        }
+        RenderBricks();
+        RenderPad();
+        RenderFigures();
+        if (sHudDirty & HUD_LEVEL) Blit(H_LEVEL_L, H_T, H_LEVEL_R, H_B);
+        if (sHudDirty & HUD_SCORE) Blit(H_SCORE_L, H_T, H_SCORE_R, H_B);
+        if (sHudDirty & HUD_MSG)   Blit(H_MSG_L, H_T, H_MSG_R, H_B);
+        if (sHudDirty & HUD_LIVES) Blit(H_HEART_L, H_T, W, H_B);
+    }
+    sHudDirty = 0;
+    sPanelNew = FALSE;
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+#pragma code_seg()

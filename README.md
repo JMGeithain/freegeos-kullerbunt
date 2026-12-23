@@ -1,0 +1,106 @@
+# Kullerbunt für FreeGEOS
+
+Kuller, eine kleine gelbe Kugel, hüpft vom Pad und räumt bunte Steine ab, die
+ihr hinterherschauen. FreeGEOS-Fassung von
+[Kullerbunt für GeoWorks 1](https://github.com/JMGeithain/geoworks-1-kullerbunt)
+mit neu gezeichneten Figuren in vielen Farben, neuer Landschaft und
+GEOS-Oberfläche.
+
+![Spiel in FreeGEOS](bilder/kullerbunt.gif)
+
+| 1024 x 768, 256 Farben | VGA 640 x 480, 16 Farben |
+|---|---|
+| ![1024 x 768](bilder/titel-1024.png) | ![VGA](bilder/vga-16-farben.png) |
+
+## Installation
+
+`fertig/kullerb.geo` in den Ordner `WORLD` kopieren und **Kullerbunt** öffnen.
+`kullerbec.geo` ist die Fehlerprüf-Version.
+
+## Bedienung
+
+| Eingabe | Wirkung |
+|---|---|
+| Maus bewegen | das Pad kommt zum Zeiger |
+| Pfeil links / rechts | das Pad läuft, solange die Taste gedrückt ist |
+| Klick, Leertaste, Eingabe | Kugel los / weiter |
+| P, Esc | Pause / weiter |
+| N, F2 | neues Spiel |
+| V | volle Fenstergröße ein / aus |
+| T | Töne ein / aus |
+
+Trifft Kuller das Pad weit außen, fliegt sie schräger. Jeder Stein, den sie
+trifft, ohne zwischendurch auf dem Pad zu landen, zählt fünf Punkte mehr als der
+davor. Silbersteine schlafen und brauchen zwei Treffer.
+
+| Geschenk | Wirkung |
+|---|---|
+| grün | 20 Sekunden breites Pad |
+| blau | zwei Kugeln mehr |
+| türkis (Schnecke) | 12 Sekunden Schneckentempo |
+| weiß mit Herz | ein Herz mehr, höchstens fünf |
+| violett mit Stern | 250 Punkte |
+
+Es gibt zwölf Level. Danach beginnt es von vorn, und Kuller wird schneller.
+Wechselst du in ein anderes Programm, macht das Spiel von selbst Pause.
+
+*Optionen*: Töne, Tempo, 16 oder viele Farben, Rekord löschen. Alles steht in
+`GEOS.INI` unter `[Kullerbunt]`.
+
+## Fenstergröße
+
+Das Fenster öffnet sich in voller Größe und lässt sich beliebig ändern. Die
+Steine warten, bis die Größe feststeht, und bauen sich dann auf. Figuren, Schrift
+und Pad gibt es 1fach, 1,5fach (Spielfeld ab 900 x 560) und 2fach (ab
+1200 x 720).
+
+![Kleines Fenster](bilder/fenster.png)
+
+## Quelltext
+
+| Datei | Inhalt |
+|---|---|
+| `kullerb.goc` | Klassen, Menüs, Dialoge, Zustand, Nachrichten – **hier anfangen** |
+| `klevel.goh` | die Level als Textbilder – hier lassen sich neue zeichnen |
+| `klogik.goh` | Spielregeln: Aufteilung, Kugel, Pad, Geschenke |
+| `kbild.goh` | Leiste, Tafel und Figuren zeichnen, ohne Flackern |
+| `kstein.goh` | Steine und Pad zeichnen |
+| `kland.goh` | die Landschaft, gemalt mit GEOS-Grafikbefehlen |
+| `kton.goh` | Klänge |
+| `ksprite.goh` | alle Bilder, erzeugt von `tools/make_sprites.py` |
+| `kicon.goh` | Programmsymbol, erzeugt von `tools/make_icon.py` |
+
+30 Schritte je Sekunde; langsame Rechner lassen Bilder aus, das Spiel bleibt
+gleich schnell. Je Bild werden nur die geänderten Rechtecke erneuert. Alle Texte
+liegen in Ressourcen und lassen sich im ResEdit übersetzen. Kennung `KUBU`,
+Hersteller-ID 16506.
+
+Figuren neu zeichnen (Python mit numpy und pillow):
+
+```
+python3 tools/make_sprites.py
+python3 tools/make_icon.py
+```
+
+![Figuren](bilder/figuren.png)
+
+## Bauen
+
+```
+copy Kullerbunt %LOCAL_ROOT%\Appl\Kullerbunt
+cd %LOCAL_ROOT%\Appl\Kullerbunt
+mkmf
+pmake depend
+pmake kullerbec.geo
+pmake kullerb.geo
+```
+
+## Geprüft
+
+In FreeGEOS (CI-latest, Dezember 2026) unter DOSBox 0.74: 800 x 600 mit 64K
+Farben, 1024 x 768 und 1280 x 1024 mit 256 Farben, VGA 640 x 480 mit 16 Farben.
+Die Fehlerprüf-Version lief auf dem Fehlerprüf-Kernel; in einer Testkopie ging
+ein Bot dort durch alle zwölf Level. Noch nicht angehört: die Klänge
+(Testrechner ohne Ton).
+
+2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0

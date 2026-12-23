@@ -1,0 +1,30 @@
+KULLERBUNT 1.0 FöR FREEGEOS
+===========================
+
+Kuller, die kleine gelbe Kugel, hÅpft gern. Halte sie mit dem Pad in der
+Luft und rÑume alle bunten Steine ab. 12 Level, danach geht es schneller
+weiter.
+
+INSTALLATION
+  KULLERB.GEO in den Ordner WORLD der FreeGEOS-Installation kopieren
+  und im GeoManager "Kullerbunt" îffnen.
+  KULLERBEC.GEO ist die FehlerprÅf-Version.
+
+BEDIENUNG
+  Maus bewegen          das Pad kommt zum Zeiger
+  Pfeil links/rechts    das Pad lÑuft
+  Klick, Leertaste      Kugel los / weiter
+  P, Esc                Pause / weiter
+  N, F2                 neues Spiel
+  V                     volle Fenstergrî·e ein/aus
+  T                     Tîne ein/aus
+
+GESCHENKE (mit dem Pad fangen)
+  grÅn  breites Pad        blau  zwei Kugeln mehr
+  tÅrkis  Schneckentempo   Herz  ein Herz mehr
+  violett  Punkte
+Silbersteine schlafen und brauchen zwei Treffer.
+
+GEOS.INI  [Kullerbunt]  Rekord, Tîne, Tempo, Farben, Vollbild
+
+2026 (c) by Mîllerjaner - Johannes Mîller, Syhra

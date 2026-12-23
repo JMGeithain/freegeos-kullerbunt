@@ -1,0 +1,284 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Kullerbunt 1.0 fuer FreeGEOS
+ *  DATEI:     kland.goh  -  Farben und die Landschaft
+ *
+ *  Himmel, Huegel, Baeume und Wiese werden mit gewoehnlichen GEOS-
+ *  Grafikbefehlen gemalt, passend zur Fenstergroesse. kbild.goh ruft
+ *  DrawLandscape bei jeder neuen Groesse und zu jedem Level einmal auf
+ *  und bewahrt das Ergebnis als Bitmap auf.
+ *
+ *  Es gibt vier Tageszeiten (sSky); sie wechseln von Level zu Level.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("LandCode")
+
+/***********************************************************************
+ *              Farben
+ ***********************************************************************/
+
+/* Farbnamen: Index in colTab */
+#define CL_BLACK    0
+#define CL_WHITE    1
+#define CL_BAR      2           /* Leiste und Tafel: GEOS-Grau */
+#define CL_BARD     3           /* ... Schattenkante */
+#define CL_TITLE    4           /* ... Kopfzeile der Tafel */
+#define CL_ACCENT   5           /* ... hervorgehobener Text */
+#define CL_PAD1     6           /* Pad: Licht, Mitte, Schatten */
+#define CL_PAD2     7
+#define CL_PAD3     8
+#define CL_RIBBON   9           /* Band am Geschenkstein */
+#define CL_TRUNK    10
+#define CL_WALL     11          /* Haeuschen */
+#define CL_ROOF     12
+#define CL_GLASS    13
+#define NUM_CL      14
+
+/* Farbe im 16-Farben-Satz (GEOS-Index), dann Rot, Gruen, Blau. Die Werte
+ * sind Vielfache von 51: diese Toene gibt es in der GEOS-Palette genau. */
+static const byte colTab[NUM_CL][4] = {
+    { C_BLACK,         0,   0,   0 },
+    { C_WHITE,       255, 255, 255 },
+    { C_LIGHT_GRAY,  204, 204, 204 },
+    { C_DARK_GRAY,   102, 102, 102 },
+    { C_BLUE,         51,  51, 153 },
+    { C_RED,         204,   0,   0 },
+    { C_YELLOW,      255, 255, 153 },
+    { C_YELLOW,      255, 204,  51 },
+    { C_BROWN,       255, 153,   0 },
+    { C_YELLOW,      255, 255, 102 },
+    { C_BROWN,       102,  51,   0 },
+    { C_WHITE,       255, 255, 204 },
+    { C_LIGHT_RED,   204,  51,  51 },
+    { C_YELLOW,      255, 255, 102 }
+};
+
+/* Flaechenfarbe setzen */
+static void
+Area(word c)
+{
+    const byte *p = colTab[c];
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, p[1], p[2], p[3]);
+    else GrSetAreaColor(curGs, CF_INDEX, p[0], 0, 0);
+}
+
+/* Dasselbe mit einem Eintrag {Index, Rot, Gruen, Blau} */
+static void
+AreaP(const byte *p)
+{
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, p[1], p[2], p[3]);
+    else GrSetAreaColor(curGs, CF_INDEX, p[0], 0, 0);
+}
+
+/* Kreis oder Ellipse um x, y */
+static void
+Oval(sword x, sword y, sword rx, sword ry)
+{
+    GrFillEllipse(curGs, x - rx, y - ry, x + rx, y + ry);
+}
+
+/***********************************************************************
+ *              Tageszeiten
+ ***********************************************************************/
+
+#define NUM_STOPS   5           /* Farben des Himmels von oben nach unten */
+
+typedef struct {
+    byte stop[NUM_STOPS][3];    /* Rot, Gruen, Blau */
+    byte back[4];               /* ferne Huegel: Index, Rot, Gruen, Blau */
+    byte hill[4];               /* nahe Huegel */
+    byte tree[4];               /* Baumkronen */
+    byte grass[4];              /* Wiese */
+    byte edge[4];               /* ihre helle Kante, Grashalme */
+} SkyLook;
+
+/* Index = sSky: Tag, Abend, Nacht, Morgen. Huegel und Wiese wieder in
+ * Vielfachen von 51, damit sie glatt sind und nicht gerastert. */
+static const SkyLook skyTab[NUM_SKY] = {
+    { { { 51,102,220}, { 90,153,250}, {143,204,255}, {194,240,255}, {240,255,255} },
+      { C_LIGHT_CYAN,  153,204,204 }, { C_GREEN,    51,153, 51 },
+      { C_GREEN,         0,102, 51 }, { C_LIGHT_GREEN, 102,204, 51 },
+      { C_WHITE,       204,255,102 } },
+    { { { 51, 40,120}, {140, 60,150}, {230,102,120}, {255,160, 90}, {255,224,130} },
+      { C_VIOLET,      153,102,153 }, { C_BROWN,   102,102, 51 },
+      { C_BLACK,        51, 51, 51 }, { C_GREEN,   102,153, 51 },
+      { C_YELLOW,      204,204, 51 } },
+    { { {  0,  0, 51}, { 10, 20, 84}, { 30, 51,130}, { 60, 90,180}, { 96,130,210} },
+      { C_BLUE,         51, 51,102 }, { C_DARK_GRAY, 0, 51, 51 },
+      { C_BLACK,         0,  0, 51 }, { C_GREEN,     0,102, 51 },
+      { C_LIGHT_GREEN,  51,153,102 } },
+    { { { 84,153,220}, {140,204,240}, {204,235,240}, {255,225,190}, {255,200,160} },
+      { C_LIGHT_GRAY,  204,153,204 }, { C_CYAN,    102,153,102 },
+      { C_GREEN,        51,102,102 }, { C_LIGHT_GREEN, 153,204,102 },
+      { C_YELLOW,      255,255,153 } }
+};
+
+/* Verlauf in Streifen von zwei Punkten. Die Zwischentoene rastert GEOS
+ * selbst (CMT_DITHER), auch mit 16 Farben. */
+static void
+DrawSky(const SkyLook *s)
+{
+    sword y;
+    word  i, f, k;
+    byte  c[3];
+
+    GrSetAreaColorMap(curGs, CMT_DITHER);
+    for (y = 0; y < H; y += 2) {
+        /* k = Lage in 1/64 zwischen zwei Farben; unten sind Huegel davor */
+        k = (word) ((dword) y * ((NUM_STOPS - 1) * 64) / (word) H);
+        k += k / 6;
+        if (k > (NUM_STOPS - 1) * 64 - 1) k = (NUM_STOPS - 1) * 64 - 1;
+        i = k / 64;
+        f = k % 64;
+        for (k = 0; k < 3; k++) {
+            c[k] = (byte) ((s->stop[i][k] * (64 - f) + s->stop[i + 1][k] * f) / 64);
+        }
+        GrSetAreaColor(curGs, CF_RGB, c[0], c[1], c[2]);
+        GrFillRect(curGs, 0, y, W, y + 2);
+    }
+    GrSetAreaColorMap(curGs, CMT_CLOSEST);
+}
+
+/***********************************************************************
+ *              Huegel, Baeume, Wiese
+ ***********************************************************************/
+
+/* Sinus an der Stelle a, Kreis = 256 */
+#define SIN(a)      ((sword) sinTab[(byte) (a)])
+
+/* Oberkanten an der Stelle x: ferne Huegel, nahe Huegel, Wiese */
+static sword
+FarY(sword x)
+{
+    word v = (word) x * 2 / sz;
+    return H - H / 6 - Z(26) +
+           (sword) ((sdword) (H / 12) * (SIN(v * 3 / 4 + 40) + SIN(v * 2 + 7) / 3) / 64);
+}
+static sword
+HillY(sword x)
+{
+    word v = (word) x * 2 / sz;
+    return H - H / 9 - Z(24) +
+           (sword) ((sdword) (H / 9) * (SIN(v * 5 / 4) + SIN(v * 11 / 4 + 90) / 4) / 256);
+}
+static sword
+GrassY(sword x)
+{
+    return H - Z(25) + Z(SIN((word) x * 4 / sz) / 16);
+}
+
+/* Flaeche unter einer dieser Kanten fuellen, um dy nach unten versetzt.
+ * (Eine Kennung statt eines Funktionszeigers: der Code liegt in einem
+ * verschiebbaren Block, den GEOS nur bei direkten Aufrufen selbst sperrt.) */
+#define G_FAR       0
+#define G_HILL      1
+#define G_GRASS     2
+#define MAX_PTS     260
+static Point landPt[MAX_PTS];
+static void
+Ground(word which, sword dy)
+{
+    word  n = 0;
+    sword x;
+
+    for (x = 0; n < MAX_PTS - 3; x += Z(8)) {
+        landPt[n].P_x = x;
+        landPt[n].P_y = dy + (which == G_FAR ? FarY(x) :
+                              which == G_HILL ? HillY(x) : GrassY(x));
+        n++;
+        if (x >= W) break;
+    }
+    landPt[n].P_x = x;
+    landPt[n].P_y = H;
+    n++;
+    landPt[n].P_x = 0;
+    landPt[n].P_y = H;
+    n++;
+    GrFillPolygon(curGs, ODD_EVEN, landPt, n);
+}
+
+/* Laubbaum, der bei x auf dem nahen Huegel steht; g = Groesse */
+static void
+Tree(const SkyLook *s, sword x, sword g)
+{
+    sword y = HillY(x) + Z(3);
+
+    Area(CL_TRUNK);
+    GrFillRect(curGs, x - Z(1), y - g, x + Z(2), y);
+    AreaP(s->tree);
+    Oval(x - g / 2, y - g, g * 5 / 8, g / 2);
+    Oval(x + g / 2, y - g, g * 5 / 8, g / 2);
+    Oval(x, y - g * 3 / 2, g * 3 / 4, g * 5 / 8);
+}
+
+/* Kleines Haus auf dem Huegel, abends und nachts mit Licht */
+static void
+House(sword x)
+{
+    Point p[3];
+    sword y = HillY(x) + Z(4);
+
+    Area(CL_WALL);
+    GrFillRect(curGs, x, y - Z(16), x + Z(24), y);
+    Area(CL_TRUNK);
+    GrFillRect(curGs, x + Z(4), y - Z(10), x + Z(9), y);
+    if (sSky == SKY_DAY || sSky == SKY_MORN) {
+        GrFillRect(curGs, x + Z(13), y - Z(11), x + Z(20), y - Z(5));
+    } else {
+        Area(CL_GLASS);
+        GrFillRect(curGs, x + Z(13), y - Z(11), x + Z(20), y - Z(5));
+    }
+    Area(CL_ROOF);
+    GrFillRect(curGs, x + Z(16), y - Z(28), x + Z(20), y - Z(18));
+    p[0].P_x = x - Z(4);
+    p[0].P_y = y - Z(16);
+    p[1].P_x = x + Z(12);
+    p[1].P_y = y - Z(28);
+    p[2].P_x = x + Z(28);
+    p[2].P_y = y - Z(16);
+    GrFillPolygon(curGs, ODD_EVEN, p, 3);
+}
+
+/***********************************************************************
+ *              DrawLandscape
+ ***********************************************************************
+ * ZWECK:       Die ganze Landschaft nach curGs malen, W x H Punkte.
+ * AUFGERUFEN:  BufInit; ohne unsichtbare Bitmaps auch PaintScene
+ ***********************************************************************/
+static void
+DrawLandscape(void)
+{
+    static const byte treeTab[][2] = {  /* Ort in 1/64 der Breite, Groesse */
+        { 5, 13 }, { 8, 17 }, { 21, 12 }, { 40, 15 }, { 43, 12 }, { 59, 18 }
+    };
+    const SkyLook *s = &skyTab[sSky];
+    word  i;
+    sword x, y;
+
+    DrawSky(s);
+    DrawSprite(sSky == SKY_NIGHT ? SP_MOON : SP_SUN, W - Z(84), hudH + Z(4));
+    AreaP(s->back);
+    Ground(G_FAR, 0);
+    for (i = 0; i < sizeof(treeTab) / sizeof(treeTab[0]); i++) {
+        Tree(s, (sword) ((dword) W * treeTab[i][0] / 64), Z(treeTab[i][1]));
+    }
+    House((sword) ((dword) W * 49 / 64));
+    AreaP(s->hill);
+    Ground(G_HILL, 0);
+    AreaP(s->edge);
+    Ground(G_GRASS, 0);
+    AreaP(s->grass);
+    Ground(G_GRASS, Z(2));
+
+    /* Grashalme, immer an denselben Stellen */
+    AreaP(s->edge);
+    for (i = 0, x = Z(7); x < W; i++, x += Z(11 + (i * 7) % 9)) {
+        y = GrassY(x) + Z(8 + (i * 5) % 14);
+        GrFillRect(curGs, x, y, x + Z(1), y + Z(4));
+        GrFillRect(curGs, x + Z(2), y - Z(2), x + Z(3), y + Z(4));
+        GrFillRect(curGs, x + Z(4), y + Z(1), x + Z(5), y + Z(4));
+    }
+}
+
+#pragma code_seg()
