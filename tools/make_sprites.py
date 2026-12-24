@@ -307,7 +307,7 @@ def packed(pix):
 
 HEAD = """/***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
  *  DATEI:     ksprite.goh  -  alle Bilder
  *
  *  ERZEUGT von tools/make_sprites.py - nicht von Hand aendern.

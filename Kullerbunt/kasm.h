@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
  *  DATEI:     kasm.h  -  zwei kleine Assembler-Funktionen fuer Watcom
  *
  *  Sie fuellen und kopieren Speicher wortweise. Beim Zusammensetzen der

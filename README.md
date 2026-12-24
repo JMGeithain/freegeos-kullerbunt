@@ -108,6 +108,9 @@ nicht angehört: die Klänge (Testrechner ohne Ton).
 
 ## Änderungen
 
+- 1.2: Absturz (KR-09) auf Bildschirmen ab etwa 850 Zeilen behoben. Er konnte
+  auftreten, wenn unterhalb von Zeile 767 ein genau einen Punkt breiter Streifen
+  neu zu zeichnen war, etwa am Fensterrand oder neben der Tafel.
 - 1.1: Zeichnen neu geschrieben, etwa vierzigmal so schnell (1280 x 1024 bei
   50 000 Zyklen: vorher nicht einmal ein Bild je Sekunde). Steine und Pad
   verwenden feste Palettenfarben statt der Farbsuche des Treibers.

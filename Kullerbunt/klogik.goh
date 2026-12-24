@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
  *  DATEI:     klogik.goh  -  Spielregeln und Bewegung
  *
  *  Step() rechnet 1/30 Sekunde weiter. Nichts hier zeichnet; geaenderte

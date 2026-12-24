@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
  *  DATEI:     kullerb.goc  -  Hauptdatei: Klassen, Oberflaeche, Nachrichten
  *
  *  Kuller, eine kleine gelbe Kugel, huepft vom Pad "Hopsa" und raeumt
@@ -343,7 +343,7 @@
     HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
 }
 @object GenGlyphClass KAboutLine1 = { GI_visMoniker = "Kullerbunt"; }
-@object GenGlyphClass KAboutLine2 = { GI_visMoniker = "Version 1.1"; }
+@object GenGlyphClass KAboutLine2 = { GI_visMoniker = "Version 1.2"; }
 @object GenGlyphClass KAboutLogoGlyph = { GI_visMoniker = list { @KAboutLogo }; }
 @object GenGlyphClass KAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
 @object GenGlyphClass KAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }

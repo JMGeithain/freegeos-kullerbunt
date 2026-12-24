@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.1 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
  *  DATEI:     kbild.goh  -  alles auf den Bildschirm bringen
  *
  *  Je Bild werden zuerst alle geaenderten Rechtecke gesammelt (Dirty);
@@ -260,7 +260,8 @@ PaintHud(word parts)
 static void
 Compose(sword l, sword t, sword r, sword b)
 {
-    sword y, h;
+    sword y;
+    word  h;                    /* so viele Zeilen passen in den Block */
 
     if (!sRgb) {                /* 4 Bit: nur ganze Bytes, sonst bleiben */
         l &= ~7;                /* am Rand Punkte stehen */
@@ -273,7 +274,10 @@ Compose(sword l, sword t, sword r, sword b)
     if (l >= r) return;
     h = CANVAS_MAX / (word) (r - l);
     for (; t < b; t = y) {
-        y = (t + h < b) ? t + h : b;
+        /* Vergleichen, was noch fehlt, und nicht t + h: Ist das Stueck nur
+         * einen Punkt breit, ist h = 32000, und die Summe passt weiter
+         * unten auf dem Bildschirm nicht mehr in ein sword. */
+        y = ((word) (b - t) > h) ? t + (sword) h : b;
         if (!CanvasOpen(l, t, r, y)) return;
         PaintLand();
         PaintFigures(0, F_FRONT, l, t, r, y);
