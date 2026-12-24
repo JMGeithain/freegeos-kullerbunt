@@ -70,12 +70,25 @@ static const byte colGlass[CSIZE] = { C_YELLOW, C_YELLOW, P(5,5,2) };
 
 static MemHandle sSkyRows;      /* vier Farben je Zeile */
 
-/* Schwellen zum Mischen zweier Farben, 4 x 4 Punkte */
+/* Schwellen zum Mischen zweier Farben, 4 x 4 Punkte ("Bayer-Muster"). Liegt
+ * eine Farbe zu 5/16 zwischen zwei Stufen, bekommen 5 von 16 Punkten die
+ * hellere; das Muster verteilt sie gleichmaessig, und das Auge sieht den
+ * Zwischenton. */
 static const byte bayer[4][4] = {
     { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 }
 };
 
-/* Verlauf berechnen: je Zeile vier Punkte, die sich waagerecht wiederholen */
+/***********************************************************************
+ *              MakeSky
+ ***********************************************************************
+ * ZWECK:       Den Himmel berechnen: je Zeile vier Punkte, die sich
+ *              waagerecht wiederholen.
+ * PARAMETER:   s  Farben der Tageszeit
+ *              d  Ziel, H mal 4 Bytes
+ * ABLAUF:      Fuer jede Zeile die Mischfarbe aus den zwei naechsten Farben
+ *              von oben nach unten bestimmen, dann mit bayer in
+ *              Palettenfarben umsetzen.
+ ***********************************************************************/
 static void
 MakeSky(const SkyLook *s, byte *d)
 {
@@ -84,7 +97,10 @@ MakeSky(const SkyLook *s, byte *d)
     word  q[3];                 /* Rot, Gruen, Blau in 1/16 Palettenstufen */
 
     for (y = 0; y < H; y++) {
-        /* k = Lage in 1/64 zwischen zwei Farben; unten sind Huegel davor */
+        /* k = Lage auf dem Verlauf, 64 Einheiten von einer Farbe zur
+         * naechsten. Etwas gestreckt (k / 6), denn unten stehen Huegel
+         * davor. i = obere der beiden Farben, f = Anteil der unteren in
+         * 1/64 */
         k = (word) ((dword) y * ((NUM_STOPS - 1) * 64) / (word) H);
         k += k / 6;
         if (k > (NUM_STOPS - 1) * 64 - 1) k = (NUM_STOPS - 1) * 64 - 1;
@@ -92,10 +108,13 @@ MakeSky(const SkyLook *s, byte *d)
         f = k % 64;
         for (k = 0; k < 3; k++) {
             v = (s->stop[i][k] * (64 - f) + s->stop[i + 1][k] * f) / 64;
+            /* 0 .. 255 auf die 5 Stufen des Farbwuerfels, in 1/16: 5 * 16 =
+             * 80 */
             q[k] = v * 80 / 255;
         }
         for (x = 0; x < 4; x++) {
             v = bayer[y & 3][x];
+            /* Aufrunden, wenn der Bruchteil ueber der Schwelle v liegt */
             if (sRgb) {
                 *d++ = (byte) P((q[0] + 15 - v) / 16, (q[1] + 15 - v) / 16,
                                 (q[2] + 15 - v) / 16);
@@ -113,13 +132,18 @@ MakeSky(const SkyLook *s, byte *d)
 /* Sinus an der Stelle a, Kreis = 256 */
 #define SIN(a)      ((sword) sinTab[(byte) (a)])
 
-/* Oberkanten an der Stelle x: ferne Huegel, nahe Huegel, Wiese */
+/* Die drei Kanten der Landschaft von hinten nach vorn: ferne Huegel, nahe
+ * Huegel, Wiese */
 #define G_BACK      0
 #define G_HILL      1
 #define G_GRASS     2
 #define NUM_GROUND  3
 static sword groundMin[NUM_GROUND], groundMax[NUM_GROUND];  /* hoechster und
                                  * tiefster Punkt jeder Kante */
+/* Hoehe der Kante which an der Stelle x. Jede Huegelkette ist die Summe von
+ * zwei Sinuswellen verschiedener Laenge, darum sieht sie unregelmaessig
+ * aus. v = x in der 1fachen Groesse: groessere Fenster zeigen dieselben
+ * Huegel, nur groesser. */
 static sword
 GroundY(word which, sword x)
 {
@@ -136,8 +160,8 @@ GroundY(word which, sword x)
     return H - Z(25) + Z(SIN(v * 2) / 16);
 }
 
-/* Kante fuer jede Spalte nach top[0 .. W-1]; zwischen den Stuetzstellen
- * (alle Z(8) Punkte) gerade verbunden */
+/* Kante which fuer jede Spalte nach top[0 .. W-1]. Gerechnet wird nur alle
+ * Z(8) Punkte, dazwischen geht es gerade von Hoehe a nach Hoehe b. */
 static void
 MakeGround(word which, sword *top)
 {
@@ -153,8 +177,10 @@ MakeGround(word which, sword *top)
     }
 }
 
-/* Alles unter der Kante (dy tiefer) in diesem Stueck fuellen. Nur in den
- * Zeilen, durch die die Kante laeuft, muss jeder Punkt geprueft werden. */
+/* Alles unter der Kante which (dy tiefer) in diesem Stueck fuellen. Zeilen
+ * ueber dem hoechsten Punkt bleiben frei, Zeilen unter dem tiefsten sind
+ * ganz voll. Nur dazwischen, wo die Kante durchlaeuft, muss jeder Punkt
+ * geprueft werden. */
 static void
 FillGround(word which, const sword *top, sword dy, word pair)
 {
@@ -180,7 +206,9 @@ FillGround(word which, const sword *top, sword dy, word pair)
     }
 }
 
-/* Gefuellte Ellipse um x, y */
+/* Gefuellte Ellipse um x, y mit den Halbmessern rx und ry. In der Zeile i
+ * gehoeren alle Punkte w dazu mit (w / rx)^2 + (i / ry)^2 <= 1; mit rx^2 *
+ * ry^2 malgenommen geht das ohne Brueche und Wurzeln. */
 static void
 FillOval(sword x, sword y, sword rx, sword ry, word pair)
 {
@@ -226,7 +254,9 @@ House(sword x)
     }
 }
 
-/* Alles vor dem Himmel in das offene Stueck malen (volle Breite) */
+/* Alles vor dem Himmel in das offene Stueck malen (volle Breite), von
+ * hinten nach vorn: Sonne oder Mond, ferne Huegel, Baeume und Haus, nahe
+ * Huegel (verdecken deren Fuss), Wiese mit heller Kante, Gras */
 static void
 PaintBand(const SkyLook *s, const sword *top)
 {
@@ -267,8 +297,19 @@ PaintBand(const SkyLook *s, const sword *top)
 
 #define CLEAR       255         /* im Band: hier ist der Himmel zu sehen */
 
-/* Eine Zeile s mit W Punkten packen (Format siehe DrawRuns).
- * RUECKGABE: Ende der gepackten Zeile */
+/***********************************************************************
+ *              PackRow
+ ***********************************************************************
+ * ZWECK:       Eine Zeile von W Punkten in Lauflaengen packen (Format siehe
+ *              DrawRuns).
+ * PARAMETER:   s  die Punkte, CLEAR = Himmel
+ *              d  Ziel
+ * RUECKGABE:   Ende der gepackten Zeile
+ * ABLAUF:      n = wie viele gleiche Punkte ab s kommen. Himmel wird
+ *              uebersprungen, ab drei gleichen lohnt sich eine Lauflaenge,
+ *              sonst werden die Punkte einzeln abgelegt. Himmel am Ende der
+ *              Zeile faellt ganz weg.
+ ***********************************************************************/
 static byte *
 PackRow(const byte *s, byte *d)
 {
@@ -325,8 +366,22 @@ LandFree(void)
     sLand = FALSE;
 }
 
-/* Landschaft fuer die jetzige Groesse und Tageszeit berechnen. Fehlt der
- * Speicher, bleibt es an der Stelle beim Himmel. */
+/***********************************************************************
+ *              LandInit
+ ***********************************************************************
+ * ZWECK:       Die Landschaft fuer die jetzige Groesse und Tageszeit
+ *              berechnen, falls sie noch nicht da ist.
+ * AUFGERUFEN:  DrawChanges und MSG_VIS_DRAW, vor jedem Zeichnen
+ * VERAENDERT:  sSkyRows, sBand[], sLand, sLandSky
+ * ABLAUF:      1. Himmel berechnen.
+ *              2. Die drei Kanten nach top schreiben, je W Werte.
+ *              3. Fuer jedes Band von BAND Zeilen: alles in einen Block
+ *                 malen (die cv...-Variablen zeigen solange dorthin, sodass
+ *                 FillBox und DrawSprite einfach mitbenutzt werden), Zeile
+ *                 fuer Zeile packen und in einem genau passenden Block
+ *                 ablegen.
+ * HINWEIS:     Fehlt Speicher, bleibt es an der Stelle beim Himmel.
+ ***********************************************************************/
 static void
 LandInit(void)
 {
@@ -385,7 +440,9 @@ LandInit(void)
     if (hPack) MemFree(hPack);
 }
 
-/* Landschaft in das offene Stueck malen; es wird dabei ganz gefuellt */
+/* Landschaft in das offene Stueck malen; es wird dabei ganz gefuellt. Je
+ * Zeile zuerst der Himmel, darueber die Lauflaengen aus dem Band. Ein Band
+ * bleibt gesperrt, bis seine letzte Zeile gemalt ist. */
 static void
 PaintLand(void)
 {
@@ -399,7 +456,8 @@ PaintLand(void)
     }
     sky = (const byte *) MemLock(sSkyRows) + cvT * 4;
     for (y = cvT; y < (word) cvB; y++, sky += 4, d += cvW) {
-        /* vier Punkte, dann die Zeile aus sich selbst fortsetzen */
+        /* Vier Punkte des Musters, dann kopiert sich die Zeile selbst
+         * weiter: Quelle ist immer das, was vier Punkte davor schon steht */
         for (i = 0; i < 4 && i < cvW; i++) d[i] = sky[(x + i) & 3];
         if (cvW > 4) CopyFwd(d + 4, d, cvW - 4);
         if (!sBand[y / BAND]) continue;

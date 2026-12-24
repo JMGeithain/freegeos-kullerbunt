@@ -48,11 +48,22 @@ static const byte colRibbon[CSIZE] = { C_YELLOW, C_YELLOW, P(5,5,2) };
  * seiner Groesse, Index = cGrow */
 static const byte growTab[FULL_GROWN + 1] = { 8, 7, 5, 3, 1, 0, 0 };
 
-/* Stein Nummer i in sein Feld mit der Ecke x, y malen */
+/***********************************************************************
+ *              DrawBrick
+ ***********************************************************************
+ * ZWECK:       Einen Stein malen.
+ * PARAMETER:   i     Nummer des Steins
+ *              x, y  linke obere Ecke seines Felds
+ * ABLAUF:      Von aussen nach innen: Rand, Flaeche in zwei Toenen,
+ *              Lichtkante, Band oder Glanz, Gesicht. Waehrend des Aufbaus
+ *              ist er kleiner und hat noch kein Gesicht.
+ ***********************************************************************/
 static void
 DrawBrick(word i, sword x, sword y)
 {
     word  kind = cType[i], face;
+    /* g = fehlender Rand in 1/16, mx und my = derselbe in Punkten; l, t, r,
+     * b = der Stein selbst, e = Dicke der Kanten */
     word  g = growTab[cGrow[i]];
     sword mx = stw * g / 16, my = sth * g / 16;
     sword l = x + mx, t = y + my;       /* rechts und unten bleibt ein */
@@ -97,7 +108,8 @@ DrawBrick(word i, sword x, sword y)
     }
 }
 
-/* Alle Steine zeichnen, die das Rechteck beruehren */
+/* Alle Steine zeichnen, die das Rechteck beruehren: Reihen r0 bis r1,
+ * Spalten c0 bis c1 */
 static void
 PaintBricks(sword l, sword t, sword r, sword b)
 {
@@ -137,7 +149,9 @@ static PadLook sPad;            /* wie es auf dem Bildschirm steht */
 #define PAD_T       (padTop - Z(5))         /* sein Rechteck */
 #define PAD_B       (padTop + Z(23))
 
-/* Aussehen aus dem Spielzustand ableiten */
+/* Aussehen aus dem Spielzustand ableiten: Es schaut der ersten Kugel nach,
+ * blinzelt alle 110 Schritte und hebt beim Laufen abwechselnd die Fuesse
+ * (alle Z(9) Punkte Weg der andere). */
 static void
 GetPadLook(PadLook *p)
 {
@@ -151,13 +165,15 @@ GetPadLook(PadLook *p)
     p->mood = sSad ? 1 : p->down ? 2 : 0;
 }
 
-/* Rand, Licht, Mitte, Schatten */
+/* Farben des Koerpers: Rand, Licht, Mitte, Schatten */
 static const byte padCol[4][CSIZE] = {
     { C_BLACK, C_BLACK, C_BLACK },    { C_YELLOW, C_YELLOW, P(5,5,3) },
     { C_YELLOW, C_YELLOW, P(5,4,1) }, { C_BROWN, C_YELLOW, P(5,3,0) }
 };
 
-/* Pad malen; das Rechteck l..b ist der Ausschnitt, der gebraucht wird */
+/* Pad malen, so wie sPad es beschreibt; das Rechteck l..b ist der
+ * Ausschnitt, der gebraucht wird. mid = Mitte, y = Oberkante des Koerpers,
+ * x0 bis x1 = Koerper zwischen den Kappen. */
 static void
 PaintPad(sword l, sword t, sword r, sword b)
 {

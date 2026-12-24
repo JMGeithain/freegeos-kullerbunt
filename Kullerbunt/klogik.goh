@@ -11,7 +11,10 @@
 
 #pragma code_seg("LogicCode")
 
-/* Zufallszahl 0 .. n-1 */
+/* Zufallszahl 0 .. n-1. Jede Zahl entsteht aus der vorigen durch Malnehmen
+ * und Dazuzaehlen; der Ueberlauf eines word ist dabei gewollt. Die oberen
+ * Bits sind am zufaelligsten, darum wird mit ihnen (0 .. 32767) auf n
+ * verkleinert. */
 static word
 Rnd(word n)
 {
@@ -28,6 +31,7 @@ ShowMsg(optr text)
     sHudDirty |= HUD_MSG;
 }
 
+/* Punkte dazu, hoechstens bis MAX_SCORE */
 static void
 AddScore(word n)
 {
@@ -35,7 +39,8 @@ AddScore(word n)
     sHudDirty |= HUD_SCORE;
 }
 
-/* Tafel zeigen oder wegnehmen */
+/* Tafel zeigen oder wegnehmen. Gezeichnet wird sie von PaintPanel; was
+ * darauf steht, richtet sich nach sMode. */
 static void
 SetPanel(Boolean on)
 {
@@ -60,6 +65,8 @@ ReadRecord(void)
     if (!InitFileReadDataBuffer(INI_CAT, "Rekord", &v, sizeof(v), &size) &&
         size == sizeof(v) && v <= MAX_SCORE) sRecord = v;
 }
+/* InitFileCommit schreibt die GEOS.INI sofort auf die Platte, damit der
+ * Rekord auch einen Absturz uebersteht */
 static void
 WriteRecord(void)
 {
@@ -84,6 +91,7 @@ Put(Fig *f, byte type, byte spr, sword x, sword y)
     f->vx = f->vy = f->p = f->q = 0;
 }
 
+/* Figur entfernen; CheckFigures loescht sie dann vom Bildschirm */
 static void
 Kill(Fig *f)
 {
@@ -110,7 +118,9 @@ Puff(sword x, sword y)
     if (f) Put(f, T_POFF, SP_POF0, x - SPR_W(SP_POF0) / 2, y - SPR_H(SP_POF0) / 2);
 }
 
-/* Drei Splitter in der Farbe des Steins fliegen auseinander */
+/* Drei Splitter in der Farbe des Steins fliegen auseinander: waagerecht
+ * zufaellig nach links oder rechts, zuerst nach oben. f->p = ihr erstes
+ * Bild. Ist kein Platz mehr frei, gibt es eben weniger. */
 static void
 Shards(byte kind, sword x, sword y)
 {
@@ -127,8 +137,8 @@ Shards(byte kind, sword x, sword y)
     }
 }
 
-/* Ein Geschenk faellt aus dem Stein, Mitte bei x, y. f->p = Art, f->q =
- * linke Kante in der Mitte des Pendelns */
+/* Ein Geschenk faellt aus dem Stein, Mitte bei x, y. f->p = Art (I_...),
+ * f->q = linke Kante in der Mitte des Pendelns, in Punkten */
 static void
 NewItem(sword x, sword y)
 {
@@ -152,7 +162,9 @@ NewItem(sword x, sword y)
  *              Aufteilung nach der Fenstergroesse
  ***********************************************************************/
 
-/* Wolken, Sterne, Blumen, Schmetterlinge und Schriftzug aufstellen */
+/* Wolken, Sterne, Blumen, Schmetterlinge und Schriftzug aufstellen. Die
+ * Orte stehen als Bruchteil der Breite oder Hoehe da, damit sie zu jedem
+ * Fenster passen. */
 static void
 PlaceDecor(void)
 {
@@ -175,12 +187,14 @@ PlaceDecor(void)
         Kill(f);
         if (sSky != SKY_EVE && sSky != SKY_NIGHT) continue;
         Put(f, T_TWINKLE, SP_TWK0, Z(5) + Rnd(W - Z(20)), H / 4 + Rnd(H * 2 / 5));
+        /* p = Versatz, damit nicht alle gleichzeitig funkeln */
         f->p = i * 7;
     }
     for (i = 0; i < 8; i++) {
         f = &fig[F_FLOWER + i];
         Put(f, T_FLOWER, SP_FLOW00, (sword) ((dword) W * flowerX[i] / 32),
             H - Z((i & 1) ? 35 : 31));
+        /* p = erstes Bild ihrer Farbe, q = Versatz beim Wiegen */
         f->p = SP_FLOW00 + (i % 3) * 3;
         f->q = i;
     }
@@ -190,6 +204,7 @@ PlaceDecor(void)
         if (sSky == SKY_NIGHT) continue;
         Put(f, T_BUTTERFLY, SP_FLY0, Z(20) + Rnd(W - Z(60)), H - Z(i ? 144 : 110));
         f->vx = i ? -Z(24) : Z(24);
+        /* p = Versatz auf der Wellenlinie, q = ihre mittlere Hoehe */
         f->p = i * 97;
         f->q = PIX(f->y);
     }
@@ -200,6 +215,8 @@ PlaceDecor(void)
         if (sMode != M_TITLE) continue;
         Put(f, T_LOGO, (byte) (SP_LOGO0 + i), x + Z(logoX[i]), 0);
         f->p = i;
+        /* p = der wievielte Buchstabe, q = seine Hoehe in Ruhe: mitten auf
+         * den Steinen */
         f->q = gy + (sword) sRows * sth / 2 - Z(16);
     }
 }
@@ -221,7 +238,10 @@ RestartBuild(void)
  * ZWECK:       Alles nach der Fenstergroesse W x H einteilen: Massstab,
  *              Steine, Pad, Tempo, Tafel. Kugeln und Pad behalten ihre
  *              Stelle im Verhaeltnis; die Steine bauen sich neu auf.
- * AUFGERUFEN:  NewSize, wenn sich die Groesse geaendert hat
+ * AUFGERUFEN:  TakeSize, wenn sich die Groesse geaendert hat
+ * HINWEIS:     Die Masse ergeben sich aus W und H und werden dann mit
+ *              Z(...) begrenzt, damit das Spiel auch in sehr kleinen und
+ *              sehr breiten Fenstern gut aussieht.
  ***********************************************************************/
 static void
 Layout(void)
@@ -232,11 +252,15 @@ Layout(void)
 
     sLaidW = W;
     sLaidH = H;
+    /* Massstab: die groesste Bildergroesse, die in das Fenster passt */
     sz = (W >= 1200 && H >= 720) ? 4 : (W >= 900 && H >= 560) ? 3 : 2;
     vh = (word) H * 2 / sz;
     hudH = Z(24);
 
-    /* 14 Steine ueber die ganze Breite, 9 Reihen in gut 2/5 der Hoehe */
+    /* 14 Steine ueber die ganze Breite; was beim Teilen uebrig bleibt,
+     * kommt je zur Haelfte an die Raender. Eine Reihe ist 1/23 der Hoehe,
+     * darueber bleiben zwei Reihen frei: so fuellen 9 Reihen knapp die
+     * obere Haelfte. */
     stw = W / COLS;
     gx = (W % COLS) / 2;
     sth = (H - hudH) / 23;
@@ -244,7 +268,7 @@ Layout(void)
     if (sth > stw * 2 / 3) sth = stw * 2 / 3;
     gy = hudH + 2 * sth;
 
-    /* Pad: 1/7 der Breite */
+    /* Pad: 1/7 der Breite. padMaxV und padKeyV sind Punkte je Schritt. */
     padBase = W / 7;
     if (padBase < Z(64)) padBase = Z(64);
     if (padBase > Z(170)) padBase = Z(170);
@@ -252,10 +276,15 @@ Layout(void)
     padMaxV = W / 10;
     padKeyV = W / 26;
 
-    /* Kugel: in etwa 1,8 s einmal durch die Hoehe; Geschenke 3,5 s */
+    /* Tempo nach der Hoehe, damit es in jedem Fenster gleich schwer ist:
+     * die Kugel braucht rund 1,8 Sekunden von oben nach unten, ein Geschenk
+     * rund 3,5. sSpeed = Teilschritte je Schritt, sItemV = Punkte je
+     * Schritt, beides in 1/16. */
     sSpeed = vh / 10;
     sItemV = H / 7;
 
+    /* Groesse geaendert: Pad und Kugeln im Verhaeltnis verschieben. Keine
+     * Kugel darf dabei unter das Pad oder aus dem Feld geraten. */
     if (oldW) {
         padX = (sword) ((dword) padX * W / oldW);
         for (i = 0; i < NUM_BALLS; i++) {
@@ -270,7 +299,7 @@ Layout(void)
     for (i = F_EFFECT; i < F_BALL; i++) Kill(&fig[i]);
 
     /* Tafel unter den Steinen in der Mitte. Durch 8 teilbar: mit 16
-     * Farben wird in ganzen Bytes kopiert (siehe Blit). */
+     * Farben wird in ganzen Bytes kopiert (siehe Compose). */
     pnl = ((W - Z(PANEL_W)) / 2) & ~7;
     if (pnl < 0) pnl = 0;
     pnt = H / 2 + H / 16;
@@ -290,7 +319,8 @@ Layout(void)
  *              Spielablauf
  ***********************************************************************/
 
-/* Richtung d (0 = links flach .. 32 = rechts flach) */
+/* Kugel in Richtung d fliegen lassen (0 = links flach .. 32 = rechts flach,
+ * siehe dirTab) */
 static void
 SetDir(Ball *b, word d)
 {
@@ -298,7 +328,9 @@ SetDir(Ball *b, word d)
     b->vy = Z(dirTab[d][1]);
 }
 
-/* Steine des Levels holen; sie sind noch unsichtbar */
+/* Steine des Levels aus dem Textbild (klevel.goh) holen; sie sind noch
+ * unsichtbar. Nach dem letzten Level geht es mit dem ersten weiter. Auch
+ * alles, was vom vorigen Level uebrig ist, wird hier zurueckgesetzt. */
 static void
 LoadLevel(void)
 {
@@ -346,6 +378,7 @@ StartLevel(void)
     Snd(SND_START);
 }
 
+/* Neues Spiel: volle Herzen, null Punkte, Level 1 */
 static void
 NewGame(void)
 {
@@ -358,6 +391,7 @@ NewGame(void)
     StartLevel();
 }
 
+/* Naechstes Level; die ersten MAX_FASTER Male wird Kuller dabei schneller */
 static void
 NextLevel(void)
 {
@@ -366,7 +400,8 @@ NextLevel(void)
     StartLevel();
 }
 
-/* Kugel los; erst muss die Mauer stehen */
+/* Kugel los; erst muss die Mauer stehen. Ob sie nach links (13) oder rechts
+ * (19) startet, haengt davon ab, ob der Taktzaehler gerade ist. */
 static void
 Launch(void)
 {
@@ -379,6 +414,8 @@ Launch(void)
     Snd(SND_HOP);
 }
 
+/* Pause an oder aus. sOldMode merkt sich, ob die Kugel noch auf dem Pad lag
+ * oder schon flog. In anderen Zustaenden geschieht nichts. */
 static void
 TogglePause(void)
 {
@@ -419,6 +456,8 @@ CheckRecord(void)
     sHudDirty |= HUD_MSG;
 }
 
+/* Der letzte Stein ist weg: 250 Punkte dazu. Die Tafel kommt erst etwas
+ * spaeter, siehe StepClear. */
 static void
 LevelWon(void)
 {
@@ -429,7 +468,9 @@ LevelWon(void)
     Snd(SND_WIN);
 }
 
-/* Die letzte Kugel ist ins Gras gefallen */
+/* Die letzte Kugel ist ins Gras gefallen: ein Herz weniger. Ist noch eins
+ * da, liegt eine neue Kugel auf dem Pad, sonst ist das Spiel zu Ende. Die
+ * Steine bleiben, wie sie sind. */
 static void
 BallLost(void)
 {
@@ -456,7 +497,10 @@ BallLost(void)
  *              Kugel und Steine
  ***********************************************************************/
 
-/* Stein i (Mitte bei x, y) wird getroffen */
+/* Stein i (Mitte bei x, y) wird getroffen. Silber wacht beim ersten Mal nur
+ * auf. Sonst verschwindet der Stein; je laenger die Serie ohne Pad, desto
+ * mehr Punkte und desto hoeher der Ton. Geschenksteine lassen immer etwas
+ * fallen, andere im Schnitt jeder neunte. */
 static void
 HitBrick(word i, sword x, sword y)
 {
@@ -478,8 +522,18 @@ HitBrick(word i, sword x, sword y)
     if (kind == K_GIFT || Rnd(9) == 0) NewItem(x, y);
 }
 
-/* Kugel an der Stelle fx, fy (1/16 Punkt): jeder beruehrte Stein bekommt
- * einen Treffer. RUECKGABE: TRUE = es war einer da */
+/***********************************************************************
+ *              HitTest
+ ***********************************************************************
+ * ZWECK:       Pruefen, ob die Kugel an einer Stelle Steine beruehrt, und
+ *              jedem davon einen Treffer geben.
+ * PARAMETER:   fx, fy  Mitte der Kugel in 1/16 Punkt
+ * RUECKGABE:   TRUE = es war mindestens ein Stein da
+ * ABLAUF:      Die Kugel gilt als Quadrat. Statt alle Steine zu pruefen,
+ *              wird ausgerechnet, welche Spalten (c0 bis c1) und Reihen (r
+ *              bis r1) dieses Quadrat ueberdeckt; das sind hoechstens vier
+ *              Felder.
+ ***********************************************************************/
 static Boolean
 HitTest(sword fx, sword fy)
 {
@@ -488,6 +542,8 @@ HitTest(sword fx, sword fy)
     word    i;
     Boolean hit = FALSE;
 
+    /* x, y zaehlen ab der Ecke der Mauer, n = halbe Kugel. Ist sie weit
+     * weg, sind wir gleich fertig: das ist der haeufigste Fall. */
     if (y + n < 0 || y - n >= (sword) sRows * sth || x + n < 0) return FALSE;
     c0 = (x - n < 0) ? 0 : (x - n) / stw;
     c1 = (x + n) / stw;
@@ -506,8 +562,20 @@ HitTest(sword fx, sword fy)
     return hit;
 }
 
-/* Ein Teilschritt der Kugel (3 Punkte, 1fach): erst waagerecht, dann
- * senkrecht, dann das Pad pruefen */
+/***********************************************************************
+ *              MoveBall
+ ***********************************************************************
+ * ZWECK:       Eine Kugel um einen Teilschritt (3 Punkte, 1fach) bewegen.
+ * AUFGERUFEN:  StepPlay, mehrmals je Schritt
+ * ABLAUF:      1. waagerecht: Ist dort Wand oder Stein, kehrt sie um und
+ *                 bleibt stehen, sonst geht sie hin.
+ *              2. senkrecht genauso. Weil beides einzeln geprueft wird, ist
+ *                 klar, ob sie eine Seite oder die Ober- oder Unterkante
+ *                 traf.
+ *              3. Faellt sie, kommt das Pad oder das Gras.
+ * HINWEIS:     Der Teilschritt ist kuerzer als ein Stein hoch ist, darum
+ *              kann sie nichts ueberspringen.
+ ***********************************************************************/
 static void
 MoveBall(Ball *b)
 {
@@ -527,11 +595,15 @@ MoveBall(Ball *b)
     } else if (HitTest(b->x, y)) b->vy = -b->vy;
     else b->y = y;
 
+    /* Ab hier nur, wenn sie faellt */
     if (b->vy <= 0) return;
     y = PIX(b->y);
     if (y + BR < padTop) return;
     if (y <= padTop + Z(10)) {
-        /* Trifft sie das Pad? Je weiter aussen, desto schraeger. */
+        /* Trifft sie das Pad? Es faengt an jeder Seite Z(5) Punkte weiter,
+         * als es breit ist. Die Stelle x wird auf die 33 Richtungen
+         * umgerechnet: links aussen flach nach links, in der Mitte steil
+         * nach oben, rechts aussen flach nach rechts. */
         x = PIX(b->x) - padX + Z(5);
         if (x < 0 || x > padW + Z(10)) return;
         d = (word) ((dword) x * NUM_DIR / (padW + Z(10) + 1));
@@ -543,7 +615,17 @@ MoveBall(Ball *b)
     } else if (y > H + BR) b->st = B_FREE;      /* ins Gras gefallen */
 }
 
-/* Kugeln bewegen. sSpeed zaehlt Teilschritte in 1/16. */
+/***********************************************************************
+ *              StepPlay
+ ***********************************************************************
+ * ZWECK:       Alle Kugeln einen Schritt weiter und pruefen, ob das Level
+ *              geschafft oder die letzte Kugel verloren ist.
+ * AUFGERUFEN:  Step, nur waehrend gespielt wird
+ * ABLAUF:      v ist die Zahl der Teilschritte in 1/16. Tempo aus dem
+ *              Menue, Level und Schnecke aendern sie. Ausgefuehrt werden
+ *              die ganzen, der Rest (v & 15) bleibt in sSubStep fuer das
+ *              naechste Mal; so sind auch krumme Tempi genau.
+ ***********************************************************************/
 static void
 StepPlay(void)
 {
@@ -551,6 +633,7 @@ StepPlay(void)
 
     if (sSnailT) sSnailT--;
     if (!sBuilt) return;                /* nach neuer Fenstergroesse */
+    /* gemuetlich 3/4, flott 5/4, mit Schnecke noch einmal 5/8 */
     if (sTempo == TEMPO_SLOW) v -= v / 4;
     if (sTempo == TEMPO_FAST) v += v / 4;
     v += (word) ((dword) v * sFaster / 32);
@@ -564,6 +647,7 @@ StepPlay(void)
             MoveBall(&ball[i]);
             if (ball[i].st == B_FLY) inAir++;
         }
+        /* Sofort aufhoeren: LevelWon und BallLost aendern den Zustand */
         if (!sLeft) {
             LevelWon();
             return;
@@ -597,7 +681,11 @@ StepClear(void)
  *              Steine: Aufbau und Gesichter
  ***********************************************************************/
 
-/* Die Steine wachsen in einer Welle von links unten nach rechts oben */
+/* Die Steine wachsen in einer Welle von links unten nach rechts oben.
+ * sBuildT beginnt bei -SETTLE: solange es negativ ist, wird nur gewartet,
+ * und jede neue Fenstergroesse setzt es zurueck (RestartBuild). Danach
+ * beginnt ein Stein umso spaeter, je weiter oben (3 Schritte je Reihe) und
+ * rechts (2 je Spalte) er sitzt; g ist sein Alter in Schritten. */
 static void
 StepBuild(void)
 {
@@ -610,6 +698,7 @@ StepBuild(void)
         g = sBuildT / 4;
         Snd(SND_BRICK + (g < NUM_TONES ? g : NUM_TONES - 1));
     }
+    /* Annehmen, dass alles steht; jeder unfertige Stein widerspricht */
     sBuilt = TRUE;
     for (r = 0, i = 0; r < sRows; r++) {
         for (c = 0; c < COLS; c++, i++) {
@@ -626,8 +715,10 @@ StepBuild(void)
     if (sBuilt) sHudDirty |= HUD_MSG;               /* jetzt darf es losgehen */
 }
 
-/* Gesichter: blinzeln und der Kugel nachschauen. Je Schritt nur vier
- * Steine, damit auch langsame Rechner mitkommen. */
+/* Gesichter: blinzeln und der Kugel nachschauen. Alle 7 Schritte blinzelt
+ * ein zufaelliger Stein. Den Blick pruefen je Schritt nur die naechsten
+ * vier (sGaze laeuft reihum), denn jede Aenderung muss gezeichnet werden;
+ * so kommen auch langsame Rechner mit. */
 static void
 StepFaces(void)
 {
@@ -661,7 +752,8 @@ StepFaces(void)
  *              Pad
  ***********************************************************************/
 
-/* Zur Maus oder in Richtung der gedrueckten Pfeiltaste */
+/* Breite anpassen, dann zur Maus oder in Richtung der gedrueckten
+ * Pfeiltaste. want = gewuenschte Breite, d = Weg in diesem Schritt. */
 static void
 StepPad(void)
 {
@@ -684,6 +776,7 @@ StepPad(void)
 
     d = 0;
     if (sMouse) {
+        /* Mitte des Pads unter den Zeiger, aber nicht schneller als padMaxV */
         d = sMouseX - padW / 2 - padX;
         if (d > padMaxV) d = padMaxV;
         if (d < -padMaxV) d = -padMaxV;
@@ -709,7 +802,9 @@ StepPad(void)
  *              Figuren bewegen
  ***********************************************************************/
 
-/* Zwei Kugeln mehr, von der ersten aus: eine nach links, eine nach rechts */
+/* Zwei Kugeln mehr, von der ersten fliegenden (n) aus: eine nach links oben
+ * (Richtung 7), eine nach rechts oben (25). Sind nicht genug Plaetze frei,
+ * kommt nur eine oder keine. */
 static void
 MoreBalls(void)
 {
@@ -727,7 +822,8 @@ MoreBalls(void)
     }
 }
 
-/* Das Pad hat ein Geschenk gefangen */
+/* Das Pad hat ein Geschenk der Art n (I_...) gefangen: 50 Punkte und die
+ * Wirkung. Mit PER_SEC malgenommen sind es Sekunden. */
 static void
 Catch(word n)
 {
@@ -752,7 +848,9 @@ Catch(word n)
     }
 }
 
-/* Geschenk: sinkt und pendelt dabei */
+/* Geschenk: sinkt und pendelt dabei. Ist das Spiel nicht mehr im Gang oder
+ * faellt es unten hinaus, verschwindet es. Beruehrt es das Pad, wird es
+ * gefangen; Z(4) Punkte Ueberlappung sind an den Seiten noetig. */
 static void
 StepItem(Fig *f)
 {
@@ -776,7 +874,9 @@ StepItem(Fig *f)
     Kill(f);
 }
 
-/* Alle Figuren einen Schritt weiter, je nach Art */
+/* Alle Figuren einen Schritt weiter, je nach Art. twk und sway sind die
+ * Bildfolgen der Sterne (kurz funkeln, lange warten) und der Blumen (Mitte,
+ * links, Mitte, rechts). */
 static void
 StepFigures(void)
 {
@@ -827,7 +927,9 @@ StepFigures(void)
     }
 }
 
-/* Kugeln als Figuren zeigen; Kuller rollt, das Bild haengt am Ort */
+/* Kugeln als Figuren eintragen, damit sie wie alles andere gezeichnet
+ * werden. Welches der acht gedrehten Bilder dran ist, haengt nur vom Ort
+ * ab: So rollt Kuller genau so schnell, wie sie fliegt. */
 static void
 ShowBalls(void)
 {
@@ -856,12 +958,15 @@ ShowBalls(void)
 static void
 Step(void)
 {
+    /* Zeitzaehler: die meisten laufen auf 0 zurueck */
     sClock++;
     if (sPanelT < 1000) sPanelT++;
     if (sQuiet) sQuiet--;
     if (sSad) sSad--;
     if (sSquash) sSquash--;
     if (sMsgT && --sMsgT == 0) sHudDirty |= HUD_MSG;
+    /* Reihenfolge: erst das Pad, dann die Kugel, die darauf liegt oder
+     * davon abprallt; ShowBalls zuletzt, wenn alle Orte feststehen */
     StepFigures();
     StepBuild();
     StepFaces();

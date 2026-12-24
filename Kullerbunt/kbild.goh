@@ -33,6 +33,7 @@ static const byte colTab[2][NUM_CL] = {
     { C_BLACK, C_WHITE, P(4,4,4), P(2,2,2), P(1,1,3), P(4,0,0) }
 };
 
+/* Farbe fuer Flaechen und fuer Text setzen, c = CL_... */
 static void
 Area(word c)
 {
@@ -53,6 +54,8 @@ TextColor(word c)
 static char  tBuf[80];                  /* hier werden Texte zusammengesetzt */
 static word  tLen;
 
+/* Texte entstehen in tBuf: TNew faengt an, TStr und TNum haengen an, TDraw
+ * oder TCenter zeichnet das Ergebnis */
 static void
 TNew(void)
 {
@@ -68,7 +71,8 @@ TStr(const char *s)
     tBuf[tLen] = 0;
 }
 
-/* Zahl anhaengen */
+/* Zahl anhaengen. Die Ziffern fallen von hinten nach vorn an, darum wird d
+ * vom Ende her gefuellt. */
 static void
 TNum(dword v)
 {
@@ -83,7 +87,8 @@ TNum(dword v)
     TStr(d + n);
 }
 
-/* Schriftgroesse waechst mit dem Fenster (sz) */
+/* Schrift waehlen; size ist die Groesse in der 1fachen Fassung und waechst
+ * mit dem Fenster */
 static void
 Font(word size, Boolean bold)
 {
@@ -142,7 +147,8 @@ PaintFigures(word first, word last, sword l, sword t, sword r, sword b)
  *              Anzeigeleiste
  ***********************************************************************/
 
-/* Felder der Leiste: linke und rechte Kante */
+/* Felder der Leiste: linke (_L) und rechte Kante (_R). Level und Punkte
+ * zaehlen von links, Mitteilung und Herzen von rechts. */
 #define H_LEVEL_L   Z(48)
 #define H_LEVEL_R   Z(76)
 #define H_SCORE_L   Z(138)
@@ -152,10 +158,12 @@ PaintFigures(word first, word last, sword l, sword t, sword r, sword b)
 #define H_HEART_L   (W - Z(98))
 #define H_T         Z(3)                /* Ober- und Unterkante der Felder */
 #define H_B         (hudH - Z(4))
-#define H_TEXT      Z(5)
+#define H_TEXT      Z(5)                /* Oberkante der Schrift */
 
-/* Kasten mit Kante wie die GEOS-Bedienelemente: raised = erhaben,
- * sonst eingelassen; fill = Farbe innen */
+/* Kasten mit Kante wie die GEOS-Bedienelemente: raised = erhaben, sonst
+ * eingelassen; fill = Farbe innen. Drei Rechtecke uebereinander, jedes
+ * kleiner: das erste bleibt oben und links stehen, das zweite unten und
+ * rechts. */
 static void
 Bevel(sword l, sword t, sword r, sword b, Boolean raised, word fill)
 {
@@ -175,6 +183,7 @@ PaintHud(word parts)
 
     Font(12, TRUE);
     TextColor(CL_BLACK);
+    /* Grundflaeche mit Licht- und Schattenkante, dazu die Beschriftungen */
     if (parts & HUD_FRAME) {
         Area(CL_BAR);
         GrFillRect(curGs, 0, 0, W, hudH);
@@ -238,8 +247,16 @@ PaintHud(word parts)
  *              Rechtecke zusammensetzen und zeigen
  ***********************************************************************/
 
-/* Teil des Spielfelds unter der Leiste neu zeichnen, in Stuecken von
- * hoechstens CANVAS_MAX Punkten */
+/***********************************************************************
+ *              Compose
+ ***********************************************************************
+ * ZWECK:       Ein Rechteck des Spielfelds (unter der Leiste) neu zeichnen.
+ * PARAMETER:   l, t, r, b  Rechteck; darf ueber den Rand hinausragen
+ * ABLAUF:      In waagerechten Streifen, die in den Speicherblock passen
+ *              (hoechstens CANVAS_MAX Punkte): alles von hinten nach vorn
+ *              hineinmalen, dann den Streifen zeigen. Jede Paint-Funktion
+ *              malt nur, was den Streifen beruehrt.
+ ***********************************************************************/
 static void
 Compose(sword l, sword t, sword r, sword b)
 {
@@ -267,8 +284,15 @@ Compose(sword l, sword t, sword r, sword b)
     }
 }
 
-/* Dasselbe, aber die Tafel aussparen: was darueber, darunter, links und
- * rechts von ihr liegt */
+/***********************************************************************
+ *              ComposeAround
+ ***********************************************************************
+ * ZWECK:       Wie Compose, aber die Tafel aussparen, damit das Spiel
+ *              dahinter weiterlaufen kann, ohne sie zu uebermalen.
+ * ABLAUF:      Vom Rechteck werden nacheinander die Teile ueber, unter,
+ *              links und rechts von der Tafel gezeichnet. Was uebrig
+ *              bleibt, liegt unter ihr.
+ ***********************************************************************/
 static void
 ComposeAround(sword l, sword t, sword r, sword b)
 {
@@ -296,6 +320,7 @@ typedef struct {
 static Box  dirty[MAX_DIRTY];
 static word sDirtyN;
 
+/* Flaeche in Punkten */
 #define AREA(l, t, r, b)    ((dword) (word) ((r) - (l)) * (word) ((b) - (t)))
 
 /***********************************************************************
@@ -304,6 +329,11 @@ static word sDirtyN;
  * ZWECK:       Ein Rechteck zum Neuzeichnen vormerken. Lohnt es sich,
  *              wird es mit einem schon vorgemerkten vereinigt: wenn beide
  *              zusammen kaum mehr Punkte haben als einzeln.
+ * BEISPIEL:    Eine Kugel ist zwei Punkte weiter gerueckt. Alte und neue
+ *              Stelle ergeben zusammen ein Rechteck: einmal zeichnen
+ *              statt zweimal, und die Kugel ist nie doppelt zu sehen.
+ * HINWEIS:     500 Punkte sind der Aufwand, den jedes Rechteck fuer sich
+ *              schon kostet. Ist die Liste voll, wird immer vereinigt.
  ***********************************************************************/
 static void
 Dirty(sword l, sword t, sword r, sword b)
@@ -319,6 +349,7 @@ Dirty(sword l, sword t, sword r, sword b)
     if (l >= r || t >= b) return;
     for (i = 0; i < sDirtyN; ) {
         d = &dirty[i];
+        /* u... = das kleinste Rechteck, das beide enthaelt */
         ul = (l < d->l) ? l : d->l;
         ut = (t < d->t) ? t : d->t;
         ur = (r > d->r) ? r : d->r;
@@ -368,6 +399,7 @@ CheckFigures(void)
     }
 }
 
+/* Steine melden, die klogik.goh mit cDirty gekennzeichnet hat */
 static void
 CheckBricks(void)
 {
@@ -383,6 +415,7 @@ CheckBricks(void)
     }
 }
 
+/* Pad melden, wenn es sich bewegt hat oder anders aussieht */
 static void
 CheckPad(void)
 {
@@ -423,7 +456,7 @@ PanelFrame(void)
     GrFillRect(curGs, pnl + 6, pnt + 6, pnr - 6, pnt + Z(25));
 }
 
-/* Titeltafel: die fuenf Geschenke mit ihrer Wirkung */
+/* Titeltafel: die fuenf Geschenke mit ihrer Wirkung, alle 60 Punkte eins */
 static void
 PanelTitle(void)
 {
@@ -475,7 +508,8 @@ PanelScore(void)
              colTab[sRgb][CL_BAR]);
 }
 
-/* Die Tafel passend zum Spielzustand; der Rest wurde schon gezeichnet */
+/* Die Tafel passend zum Spielzustand. head = Kopfzeile je sMode; NullOptr:
+ * in diesem Zustand gibt es keine Tafel. */
 static void
 PaintPanel(void)
 {
@@ -508,6 +542,9 @@ PaintPanel(void)
  *              den Bildschirm bringen.
  * AUFGERUFEN:  MSG_KF_TICK
  * VERAENDERT:  sFull, sPanelNew und sHudDirty (danach 0), fig[].shown usw.
+ * ABLAUF:      sFull: alles neu, und alles gilt als frisch gezeichnet.
+ *              Sonst sammeln die Check-Funktionen Rechtecke, die danach
+ *              eins nach dem anderen zusammengesetzt werden.
  ***********************************************************************/
 static void
 DrawChanges(void)
@@ -517,6 +554,8 @@ DrawChanges(void)
 
     if (!sOpen) return;
     LandInit();
+    /* GState zum Zeichnen in unser Fenster besorgen; 0, 0 soll die Ecke des
+     * Spielfelds sein */
     curGs = @call KField::MSG_VIS_VUP_CREATE_GSTATE();
     if (!curGs) return;
     GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));

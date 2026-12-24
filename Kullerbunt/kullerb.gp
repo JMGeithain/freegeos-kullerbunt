@@ -5,6 +5,8 @@
 #
 ##############################################################################
 
+# Interner Name (acht Zeichen, dann die Art) und der Name, den man im
+# GeoManager sieht
 name     kullerb.app
 longname "Kullerbunt"
 
@@ -12,18 +14,25 @@ longname "Kullerbunt"
 tokenchars "KUBU"
 tokenid    16506
 
+# Ein Programm mit eigenem Prozess, das nur einmal zugleich laufen darf.
+# class = Klasse des Prozesses, appobj = Programm-Objekt (beide kullerb.goc)
 type   appl, process, single
 class  KProcessClass
 appobj KApp
 
+# heapspace: geschaetzter Speicherbedarf; danach entscheidet GEOS, ob das
+# Programm noch dazupasst. stack: Stapel des Prozess-Threads in Bytes.
 heapspace 6000
 stack     4000
 
+# Benutzte Bibliotheken: Kern, Oberflaeche, C-Funktionen, Klang
 library geos
 library ui
 library ansic
 library sound
 
+# Speicherbloecke (@start ... @end im Quelltext). ui-object: Objekte, die im
+# UI-Thread laufen. lmem read-only shared: nur Daten, die sich nie aendern.
 resource AppResource  ui-object
 resource Interface    ui-object
 # Das Spielfeld laeuft im UI-Thread; der Prozess-Thread spielt die Klaenge.
@@ -69,11 +78,15 @@ resource SprB43       lmem read-only shared
 resource SprB44       lmem read-only shared
 resource SprB45       lmem read-only shared
 # <<< Bilder
+# Programmcode, aufgeteilt mit #pragma code_seg: so muss nie alles zugleich
+# im Speicher sein
 resource LandCode     code read-only shared
 resource DrawCode     code read-only shared
 resource HudCode      code read-only shared
 resource LogicCode    code read-only shared
 
+# Klassen, deren Objekte in den Bloecken oben stehen: GEOS muss sie beim
+# Laden finden koennen
 export KContentClass
 export KFieldClass
 export KApplicationClass

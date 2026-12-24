@@ -93,7 +93,9 @@ SoundExit(void)
     }
 }
 
-/* Klang spielen; der vorige wird abgebrochen (eine Stimme) */
+/* Klang spielen; der vorige wird abgebrochen (eine Stimme). SP_GAME ist der
+ * Vorrang gegenueber anderen Programmen, 8 das Tempo: so viele Einheiten
+ * dauert ein Takt von DeltaTick. */
 static void
 PlaySound(word snd)
 {
@@ -103,8 +105,9 @@ PlaySound(word snd)
     SoundPlayMusic(hSnd[snd], SP_GAME, 8, EOSF_UNLOCK);
 }
 
-/* Vom Spielfeld aus: Klang beim Prozess bestellen. sQuiet haelt leise
- * Klaenge (SndSoft) zurueck, solange ein wichtigerer klingt. */
+/* Vom Spielfeld aus: Klang beim Prozess bestellen. Danach haelt sQuiet vier
+ * Schritte lang leise Klaenge (SndSoft, die Wand) zurueck, damit sie den
+ * wichtigeren nicht abbrechen. */
 static void
 Snd(word snd)
 {

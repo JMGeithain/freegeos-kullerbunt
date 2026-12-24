@@ -27,7 +27,9 @@
 #define P(r, g, b)  (40 + 36 * (r) + 6 * (g) + (b))
 
 /* Farbtabellen haben drei Bytes je Farbe: zwei Standardfarben fuer den
- * 16-Farben-Satz (gleich = glatt) und eine Palettennummer fuer den anderen */
+ * 16-Farben-Satz (gleich = glatt, verschieden = gemischt) und eine
+ * Palettennummer fuer den anderen. PairOf macht daraus das Paar fuer
+ * FillBox; mal 0x101 heisst: dieselbe Farbe in beide Bytes. */
 #define CSIZE       3
 static word
 PairOf(const byte *c)
@@ -41,7 +43,10 @@ static byte     *cvP;                   /* erster Punkt */
 static sword     cvL, cvT, cvR, cvB;    /* Rechteck, r/b ausschliesslich */
 static word      cvW;                   /* Bytes je Zeile */
 
-/* Rechteck l..b fuellen; was ausserhalb liegt, wird abgeschnitten */
+/* Rechteck fuellen; was ausserhalb des Stuecks liegt, wird abgeschnitten.
+ * In jeder Zeile tauschen die Farben des Paars, das gibt das Schachbrett.
+ * Ob sie zuerst getauscht werden, haengt vom Ort im Spielfeld ab, damit das
+ * Muster an den Nahtstellen der Stuecke zusammenpasst. */
 static void
 FillBox(sword l, sword t, sword r, sword b, word pair)
 {
@@ -53,6 +58,7 @@ FillBox(sword l, sword t, sword r, sword b, word pair)
     if (r > cvR) r = cvR;
     if (b > cvB) b = cvB;
     if (l >= r || t >= b) return;
+    /* d = Adresse des ersten Punkts: Zeile mal Zeilenlaenge plus Spalte */
     n = r - l;
     d = cvP + (word) (t - cvT) * cvW + (word) (l - cvL);
     if ((l + t) & 1) pair = (pair >> 8) | (pair << 8);
@@ -73,12 +79,16 @@ FillBox(sword l, sword t, sword r, sword b, word pair)
  *                    64 .. 127   n - 63 Punkte in der folgenden Farbe
  *                    128 .. 255  n - 127 einzelne Farben folgen
  *              d   Anfang der Zeile im Stueck
- *              x   wo die Zeile beginnt, ab der linken Kante des Stuecks
+ *              x   wo die Zeile beginnt, ab der linken Kante des Stuecks;
+ *                  negativ, wenn das Bild links hinausragt
+ * BEISPIEL:    5, 66, 14, 129, 0, 15, 0 heisst: 5 Punkte frei lassen, 3
+ *              in Farbe 14, dann einer in 0 und einer in 15, Ende.
  ***********************************************************************/
 static void
 DrawRuns(const byte *p, byte *d, sword x)
 {
     word  k;
+    /* n = Laenge, a bis e = der Teil davon, der im Stueck liegt */
     sword n, a, e, w = (sword) cvW;
 
     while (x < w && (k = *p++) != 0) {
@@ -103,8 +113,10 @@ DrawRuns(const byte *p, byte *d, sword x)
     }
 }
 
-/* Bild nr im passenden Satz malen. Der Bilderblock wird nur dafuer
- * gesperrt; GEOS darf ihn danach wieder auslagern. */
+/* Bild nr (SP_...) mit der linken oberen Ecke x, y malen, im passenden
+ * Satz: 16 oder viele Farben, Groesse sz. t bis b sind die Zeilen, die im
+ * Stueck liegen. Der Bilderblock wird nur dafuer gesperrt; GEOS darf ihn
+ * danach wieder auslagern. */
 static void
 DrawSprite(word nr, sword x, sword y)
 {
@@ -128,7 +140,9 @@ DrawSprite(word nr, sword x, sword y)
     MemUnlock(OptrToHandle(o));
 }
 
-/* Stueck beginnen. RUECKGABE: FALSE = kein Speicher */
+/* Stueck l..b beginnen: Speicherblock sperren (beim ersten Mal anlegen) und
+ * Lage merken. Zu jedem CanvasOpen gehoert ein CanvasShow. RUECKGABE: FALSE
+ * = kein Speicher */
 static Boolean
 CanvasOpen(sword l, sword t, sword r, sword b)
 {
@@ -145,7 +159,9 @@ CanvasOpen(sword l, sword t, sword r, sword b)
     return TRUE;
 }
 
-/* Fertiges Stueck mit curGs auf den Bildschirm bringen */
+/* Fertiges Stueck mit curGs auf den Bildschirm bringen. Vor den Punkten
+ * liegt der Kopf, den GrDrawBitmap braucht: Breite, Hoehe, nicht gepackt, 8
+ * oder 4 Bit je Punkt. */
 static void
 CanvasShow(void)
 {
@@ -169,6 +185,7 @@ CanvasShow(void)
     MemUnlock(sCanvas);
 }
 
+/* Speicherblock freigeben, wenn das Fenster zugeht */
 static void
 CanvasFree(void)
 {
