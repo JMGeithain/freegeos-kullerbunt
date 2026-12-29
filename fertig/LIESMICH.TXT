@@ -1,4 +1,4 @@
-KULLERBUNT 1.2 FöR FREEGEOS
+KULLERBUNT 1.2.3 FöR FREEGEOS
 ===========================
 
 Kuller, die kleine gelbe Kugel, hÅpft gern. Halte sie mit dem Pad in der
@@ -18,6 +18,7 @@ BEDIENUNG
   N, F2                 neues Spiel
   V                     volle Fenstergrî·e ein/aus
   T                     Tîne ein/aus
+  F1                    Hilfe
 
 GESCHENKE (mit dem Pad fangen)
   grÅn  breites Pad        blau  zwei Kugeln mehr
@@ -27,4 +28,15 @@ Silbersteine schlafen und brauchen zwei Treffer.
 
 GEOS.INI  [Kullerbunt]  Rekord, Tîne, Tempo, Farben, Vollbild
 
+NEU IN 1.2.3
+  Das Info-Logo hat jetzt die Endemarke
+  GSEndString(): Ohne sie zeigte das
+  Info-Fenster unter ISUI Schraffur/
+  Linien. Sonst unveraendert.
+
+Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
 2026 (c) by Mîllerjaner - Johannes Mîller, Syhra
+
+HILFE: KULLH.000 (Kullerbunt Hilfe) aus fertig\ nach USERDATA\HELP kopieren, F1 oeffnet die Hilfe.
+
+NEU IN 1.2.1: F1 oeffnet die Hilfe ueber die Oberflaeche (kein eigener HelpSendHelpNotification-Aufruf mehr, der mit installierter Hilfedatei abstuerzen konnte).
