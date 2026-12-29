@@ -1,5 +1,9 @@
 # Kullerbunt für FreeGEOS
 
+**Version 1.2.3 (29. Dezember 2026):** Das Info-Logo (`Kullerbunt/klogo.goh`) hat jetzt die Endemarke `GSEndString()`. Ohne sie zeigte das Info-Fenster unter ISUI 1280×1024 ein Schraffurband (Johannes' Screenshot von 1.2.2; Minimal-App: ohne Endemarke 8/8 Varianten mit Artefakten, mit zweimal 5× pixelgleich sauber). Sonst unverändert. Von Johannes bestätigt und hochgeladen.
+
+**Version 1.2.2 (28. Dezember 2026):** Im Info-Fenster steht jetzt zusätzlich „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“. Sonst unverändert gegenüber 1.2.1.
+
 Kuller, eine kleine gelbe Kugel, hüpft vom Pad und räumt bunte Steine ab, die
 ihr hinterherschauen. FreeGEOS-Fassung von
 [Kullerbunt für GeoWorks 1](https://github.com/JMGeithain/geoworks-1-kullerbunt)
@@ -108,6 +112,7 @@ nicht angehört: die Klänge (Testrechner ohne Ton).
 
 ## Änderungen
 
+- 1.2.1: F1-Hilfe-Fix (siehe „Echte GeoWrite-Hilfe“ unten): keine Selbstauslösung per `HelpSendHelpNotification()` mehr, F1 geht an die Oberfläche (`ATTR_GEN_HELP_FILE` + Kontext „TOC“).
 - 1.2: Absturz (KR-09) auf Bildschirmen ab etwa 850 Zeilen behoben. Er konnte
   auftreten, wenn unterhalb von Zeile 767 ein genau einen Punkt breiter Streifen
   neu zu zeichnen war, etwa am Fensterrand oder neben der Tafel.
@@ -116,3 +121,7 @@ nicht angehört: die Klänge (Testrechner ohne Ton).
   verwenden feste Palettenfarben statt der Farbsuche des Treibers.
 
 2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0
+
+## Echte GeoWrite-Hilfe (25. Dezember 2026)
+
+Aus `hilfe/HILFE-VORSCHLAG.TXT` wurde die compilierte Hilfedatei `fertig/KULLH.000` („Kullerbunt Hilfe“) erzeugt (Berkeley-Systemschrift, Umlaute korrekt). Sie gehört nach `USERDATA\HELP`; F1 bzw. das Fragezeichen öffnet sie. Nur eine Sprachfassung mit demselben Langnamen darf dort liegen. Version 1.2.1 (25. Dezember 2026): F1 löst die Hilfe nicht mehr selbst per `HelpSendHelpNotification()` aus – diese Routine alloziert zuerst ihren Block (bewegliche Ressourcen können dabei wandern) und kopiert die Text-Literale erst danach über die alten Zeiger, was bei GeoWeihnacht 1.3 mit KR-09 abstürzte, sobald die Hilfedatei installiert war. F1 geht jetzt wie eine unbekannte Taste per `MSG_META_FUP_KBD_CHAR` an die Oberfläche, die die Hilfe über `ATTR_GEN_HELP_FILE` (Programmobjekt) und `ATTR_GEN_HELP_CONTEXT "TOC"` (Hauptfenster) öffnet – derselbe Weg wie der Fragezeichen-Knopf, kein Doppel-Öffnen. Nur lokal gebaut und in Basebox geprüft, noch nicht hochgeladen; Johannes' Retest steht aus.

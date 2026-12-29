@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
+ *  PROJEKT:   Kullerbunt 1.2.3 fuer FreeGEOS
  *  DATEI:     kbild.goh  -  alles auf den Bildschirm bringen
  *
  *  Je Bild werden zuerst alle geaenderten Rechtecke gesammelt (Dirty);

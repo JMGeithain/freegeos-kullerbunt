@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   Kullerbunt 1.2 fuer FreeGEOS
+#  PROJEKT:   Kullerbunt 1.2.3 fuer FreeGEOS
 #  DATEI:     kullerb.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################
