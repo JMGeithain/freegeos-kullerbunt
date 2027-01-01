@@ -1,0 +1,43 @@
+# TOC | Kullerbunt – Hilfe
+Kuller, die kleine gelbe Kugel, hüpft gern. Halte sie mit dem Pad Hopsa in der Luft und räume alle bunten Steine ab. Fällt die letzte Kugel ins Gras, kostet das ein Herz.
+> Bedienung -> Bedienung
+> Steine -> Steine
+> Geschenke -> Geschenke
+> Punkte und Level -> Punkte
+> Fenster und Optionen -> Optionen
+
+# Bedienung | Bedienung
+* **Maus bewegen:** Das Pad kommt zum Zeiger.
+* **Pfeil links und rechts:** Das Pad läuft, solange die Taste gedrückt ist.
+* **Klick, Leertaste oder Eingabe:** Kuller hüpft los; auf einer Tafel geht es weiter.
+* **P oder Esc:** Pause
+* **N oder F2:** neues Spiel
+* **T:** Töne ein oder aus
+* **V:** volle Fenstergröße
+Trifft Kuller das Pad weit außen, fliegt sie schräger. So kannst du zielen.
+
+# Steine | Steine
+* **Bunter Stein:** verschwindet beim ersten Treffer
+* **Silberstein:** schläft. Der erste Treffer weckt ihn, der zweite räumt ihn ab.
+* **Geschenkstein** (violett mit gelbem Band): lässt immer etwas fallen
+Auch andere Steine lassen ab und zu etwas fallen. Fang es mit dem Pad!
+Weiter: [Geschenke](Geschenke)
+
+# Geschenke | Geschenke
+* **Grün:** Das Pad wird eine Weile breiter.
+* **Blau:** zwei Kugeln mehr. Ein Herz kostet es erst, wenn alle weg sind.
+* **Türkis, die Schnecke:** Kuller fliegt eine Weile langsamer.
+* **Weiß mit Herz:** ein Herz mehr, höchstens fünf
+* **Violett mit Stern:** Punkte
+
+# Punkte | Punkte und Level
+Jeder Stein, den Kuller trifft, ohne zwischendurch auf dem Pad zu landen, zählt mehr als der davor.
+Es gibt zwölf Level. Danach beginnt es von vorn. Kuller fliegt mit jedem Level etwas schneller.
+
+# Optionen | Fenster und Optionen
+Das Spiel öffnet sich in voller Größe und passt sich jedem Fenster an. Die Steine warten, bis die Größe feststeht, und bauen sich dann auf.
+Unter **Optionen** stehen:
+* Töne
+* Tempo: gemütlich, normal oder flott
+* 16 oder viele Farben; **16 Farben** ist für VGA gedacht
+* Rekord löschen
